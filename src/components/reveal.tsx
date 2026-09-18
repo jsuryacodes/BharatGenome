@@ -1,6 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, type ElementType, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+
+/** Deliberately a closed set: a bare `ElementType` resolves its props against
+ *  every registered intrinsic element, including the three.js ones that
+ *  @react-three/fiber adds, and collapses to `never`. */
+type RevealTag = "div" | "section" | "article" | "li" | "aside";
 
 /**
  * Fades content up the first time it enters the viewport.
@@ -16,9 +21,9 @@ export function Reveal({
   children: ReactNode;
   delay?: number;
   className?: string;
-  as?: ElementType;
+  as?: RevealTag;
 }) {
-  const ref = useRef<HTMLElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState(false);
 
   useEffect(() => {
@@ -37,14 +42,18 @@ export function Reveal({
     return () => io.disconnect();
   }, []);
 
+  // Every allowed tag is an HTMLElement at runtime; the cast just picks one
+  // concrete signature so the ref is not resolved across the whole union.
+  const Component = Tag as "div";
+
   return (
-    <Tag
+    <Component
       ref={ref}
       data-shown={shown}
       className={`reveal ${className}`}
       style={{ transitionDelay: `${delay}ms` }}
     >
       {children}
-    </Tag>
+    </Component>
   );
 }

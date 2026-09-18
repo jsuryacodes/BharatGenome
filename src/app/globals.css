@@ -129,3 +129,75 @@ body {
   .anim-trace { stroke-dashoffset: 0; }
   .lift:hover { transform: none; }
 }
+
+/* --- Learn Genomics journey ------------------------------------------- */
+
+/* Full-bleed out of the page container. Done with margins rather than a
+   translate on purpose: a transform would make the wrapper a containing block
+   for its fixed descendants, which would strand the chapter rail and the
+   hierarchy ladder somewhere down the document instead of pinning them to the
+   viewport. */
+.journey-bleed {
+  width: 100vw;
+  margin-left: calc(50% - 50vw);
+  margin-right: calc(50% - 50vw);
+}
+
+/* Each chapter is one scroll stage. Its length comes from the chapter data as
+   --stage-height, so the hero moments get more room than the connecting beats
+   without any of it being hard-coded in CSS. */
+.chapter-stage { height: var(--stage-height); }
+
+/* A full-viewport sticky layer per chapter, holding that chapter's panel. It
+   pins for the length of the stage and then rises out, which is the motion the
+   panel's fade is choreographed against. */
+.chapter-anchor {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  align-items: flex-end;
+  padding-bottom: 1.5rem;
+  padding-top: 5rem;
+  pointer-events: none;
+}
+
+@media (min-width: 1024px) {
+  .chapter-anchor {
+    align-items: center;
+    padding-bottom: 0;
+    padding-top: 0;
+  }
+}
+
+/* Fades the 3D world into the page background at the edges, so the canvas reads
+   as part of the page rather than as a window cut into it. */
+.journey-vignette {
+  background:
+    radial-gradient(
+      ellipse 78% 68% at 50% 46%,
+      transparent 38%,
+      color-mix(in srgb, var(--bg) 78%, transparent) 100%
+    );
+}
+
+.journey-grid {
+  background-image:
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 72px 72px;
+  mask-image: radial-gradient(ellipse 62% 58% at 50% 48%, #000 10%, transparent 72%);
+}
+
+@keyframes nudge-y {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(3px); }
+}
+.anim-nudge { animation: nudge-y 1.8s ease-in-out infinite; }
+
+/* Reduced motion gets a calmer version: the scene resolves to one held state
+   per chapter (see timeline.ts) and the stages are shorter, so the same
+   narrative takes far less scrolling. */
+@media (prefers-reduced-motion: reduce) {
+  .chapter-stage { height: 175svh; }
+  .anim-nudge { animation: none; }
+}
