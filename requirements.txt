@@ -1,0 +1,5 @@
+# Vercel installs this at the repo root for the Python function in api/.
+# Keep in sync with backend/requirements.txt.
+fastapi==0.120.4
+pydantic==2.12.4
+httpx==0.28.1
