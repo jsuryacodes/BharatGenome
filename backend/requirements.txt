@@ -1,18 +1,4 @@
-# Runtime
-requests==2.32.3
 fastapi==0.120.4
-uvicorn[standard]==0.41.0
 pydantic==2.12.4
-python-dotenv==1.2.3
-
-# LLM narrative + report generation. Optional at runtime: with no key set the
-# reports are produced without their written sections and say so.
-anthropic>=0.75,<2
-
-# Notebook / tabular demo (optional but used by notebooks/demo.ipynb)
-pandas==2.2.3
-matplotlib==3.9.2
-
-# Tests
-pytest==8.3.4
+uvicorn[standard]==0.41.0
 httpx==0.28.1

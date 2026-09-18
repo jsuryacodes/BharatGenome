@@ -1,4 +1,4 @@
-"""API-shape tests. The network is stubbed at the service boundary."""
+"""Contract tests: the API must be honest when no provider is configured."""
 
 from __future__ import annotations
 
@@ -6,172 +6,72 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.providers.query import detect_query_kind
 
 client = TestClient(app)
 
-SAMPLE = {
-    "query": "rs1799853",
-    "query_type": "rsid",
-    "timestamp": "2026-09-18T12:00:00",
-    "assembly": "GRCh38 / hg38 across all sources (no liftover applied)",
-    "safety": "RESEARCH AID ONLY.",
-    "gene_symbol": "CYP2C9",
-    "position": {"chrom": "10", "pos": 94942290},
-    "sources": {"indigen": {"source": "IndiGen", "status": "ok",
-                            "reason": None, "caveat": None, "frequencies": []}},
-    "frequencies": [{
-        "source": "IndiGen", "population": "IND", "label": "IndiGen",
-        "allele": "T", "af": 0.031, "ac": 63, "an": 2050,
-        "scope": "india", "sampled_in_india": True,
-    }],
-    "coverage": {
-        "verdict": "COMPARABLE", "india_queried": True,
-        "india_sources_ok": ["indigen"], "india_sources_absent": [],
-        "india_sources_failed": [], "global_sources_ok": ["1000genomes"],
-        "global_sources_absent": [], "sources_failed": [],
-        "sources_not_applicable": [], "status_detail": {"indigen": "ok"},
-        "failure_notice": None,
-    },
-    "assessment": {
-        "query": "rs1799853", "query_type": "rsid",
-        "label": "POORLY_TRANSFERABLE", "label_text": "Strong divergence",
-        "score": 45.0, "score_meaning": "0-100",
-        "frequencies_compared": {"india_sampled_maf": 0.031},
-        "india_log2_fold_change_vs_european": -2.08,
-        "diaspora_proxy_relative_error": 0.56,
-        "allele_direction_ambiguous": False,
-        "india_sources_used": ["IndiGen"], "proxy_sources_used": ["1000G"],
-        "signals": [], "evidence": ["..."], "method": "MAF-folded comparison",
-    },
-    "elapsed_seconds": 1.2,
-}
+
+@pytest.fixture(autouse=True)
+def _no_providers(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "INDIAN_PROVIDER_ENDPOINT",
+        "GLOBAL_PROVIDER_ENDPOINT",
+        "PUBMED_BASE_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
 
-def test_root_lists_endpoints():
-    """The machine-readable index moved to /api when / became the search UI."""
-    r = client.get("/api")
-    assert r.status_code == 200
-    assert "/api/lookup?q=rs1799853" in r.json()["endpoints"]
-
-
-def test_lookup_returns_the_documented_shape(monkeypatch):
-    monkeypatch.setattr("app.api.routes.service.lookup", lambda *a, **k: SAMPLE)
-    r = client.get("/api/lookup", params={"q": "rs1799853"})
-    assert r.status_code == 200
-    body = r.json()
-    assert body["assessment"]["label"] == "POORLY_TRANSFERABLE"
-    assert body["coverage"]["india_queried"] is True
-    assert body["frequencies"][0]["sampled_in_india"] is True
-
-
-def test_lookup_rejects_an_empty_query():
-    assert client.get("/api/lookup", params={"q": "a"}).status_code == 422
-
-
-def test_health_reports_per_source_state(monkeypatch):
-    monkeypatch.setattr("app.api.routes.service.health", lambda: {
-        "checks": [{"key": "genomeindia", "source": "GI-DB", "up": False},
-                   {"key": "indigen", "source": "IndiGen", "up": True}],
-        "all_up": False, "india_sources_up": True,
-        "note": "down sources are 'unavailable', never 'absent'",
-        "warning": None, "safety": "RESEARCH AID ONLY.",
-    })
+def test_health_lists_every_provider() -> None:
     body = client.get("/api/health").json()
-    assert body["all_up"] is False
-    assert body["india_sources_up"] is True
-    # Clients join health to COHORTS on `key`; the label carries failure text.
-    assert [c["key"] for c in body["checks"]] == ["genomeindia", "indigen"]
+    assert body["status"] == "ok"
+    ids = {p["provider_id"] for p in body["providers"]}
+    assert {"indian-cohort", "global-aggregate", "pubmed"} <= ids
+    assert all(p["configured"] is False for p in body["providers"])
 
 
-def test_cohorts_exposes_the_sampling_caveats():
-    body = client.get("/api/cohorts").json()
-    assert body["cohorts"]["1000genomes"]["sampled_in_india"] is False
-    assert body["cohorts"]["genomeindia"]["sampled_in_india"] is True
-    assert "diaspora" in body["cohorts"]["1000genomes"]["description"].lower()
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("rs1801133", "rsid"),
+        ("RS1801133", "rsid"),
+        ("MTHFR", "gene"),
+        ("chr1-11796321-G-A", "variant"),
+        ("1:11796321:G:A", "variant"),
+        ("NM_005957.5:c.665C>T", "variant"),
+    ],
+)
+def test_query_kind_detection(query: str, expected: str) -> None:
+    assert detect_query_kind(query) == expected
 
 
-def test_source_exception_becomes_a_500_not_a_crash(monkeypatch):
-    def boom(*a, **k):
-        raise RuntimeError("upstream exploded")
-    monkeypatch.setattr("app.api.routes.service.lookup", boom)
-    r = client.get("/api/lookup", params={"q": "rs1799853"})
-    assert r.status_code == 500
-    assert "upstream exploded" in r.json()["detail"]
+def test_explicit_kind_overrides_detection() -> None:
+    assert detect_query_kind("rs1801133", "gene") == "gene"
 
 
-# --- the search UI -----------------------------------------------------------
+def test_analyze_reports_missing_providers_instead_of_inventing_data() -> None:
+    body = client.post("/api/analyze", json={"query": "MTHFR"}).json()
 
-def test_root_serves_the_search_page():
-    r = client.get("/")
-    assert r.status_code == 200
-    assert r.headers["content-type"].startswith("text/html")
-    body = r.text
-    assert "<title>BharatGenome" in body
-    assert 'id="q"' in body and 'id="out"' in body
-    assert "/api/lookup?q=" in body, "the page must call the real API"
+    assert body["identity"]["status"] == "not_configured"
+    assert body["indian_population_data"][0]["status"] == "not_configured"
+    assert body["global_population_data"][0]["status"] == "not_configured"
 
+    comparison = body["comparison"]
+    assert comparison["status"] == "no_data"
+    assert comparison["coverage"]["comparable"] is False
+    assert comparison["allele_frequency_deltas"] == []
+    assert comparison["evidence_assessment"]["confidence"] == "unknown"
 
-def test_api_index_still_lists_endpoints():
-    body = client.get("/api").json()
-    assert body["ui"] == "/"
-    assert "/api/lookup?q=rs1799853" in body["endpoints"]
-
-
-def test_gene_scan_survives_the_response_model():
-    """Undeclared fields are dropped by the response model. gene_scan is the
-    entire answer to a gene query, so losing it empties the UI table."""
-    payload = dict(SAMPLE)
-    payload["query"] = "CYP2C9"
-    payload["query_type"] = "gene"
-    payload["gene_scan"] = {
-        "gene": "CYP2C9",
-        "n_variants_in_catalogue": 3950,
-        "n_with_india_frequency": 3950,
-        "n_comparable_to_european": 33,
-        "n_india_enriched": 46,
-        "top_divergent": [{"chrom": "chr10", "pos": 94942663,
-                           "rsid": "rs548546464", "maf_india": 0.058,
-                           "india_enriched": True}],
-        "india_enriched": [],
-        "protein_altering_divergent": [],
-        "thresholds": {"min_maf_for_comparison": 0.005},
-        "caveat": "annotations, not live values",
-    }
-
-    import app.api.routes as routes
-    original = routes.service.lookup
-    routes.service.lookup = lambda *a, **k: payload
-    try:
-        body = client.get("/api/lookup", params={"q": "CYP2C9"}).json()
-    finally:
-        routes.service.lookup = original
-
-    assert body.get("gene_scan"), "gene_scan must not be stripped"
-    assert body["gene_scan"]["n_india_enriched"] == 46
-    assert body["gene_scan"]["top_divergent"][0]["rsid"] == "rs548546464"
+    assert body["literature"]["items"] == []
+    codes = {limitation["code"] for limitation in body["limitations"]}
+    assert {"research_prototype", "providers_not_configured"} <= codes
+    assert all(source["configured"] is False for source in body["provenance"]["sources"])
 
 
-def test_health_keys_match_the_cohort_keys(monkeypatch):
-    """The frontend joins /api/health to /api/cohorts on `key`.
+def test_analyze_rejects_blank_query() -> None:
+    assert client.post("/api/analyze", json={"query": "   "}).status_code == 422
 
-    If a probe key drifts from its COHORTS key, the methodology table silently
-    shows every source as "not checked" rather than failing loudly, so the
-    invariant is pinned here instead of being left to integration.
-    """
-    from app import service
-    from app.config import COHORTS
 
-    # Keep this offline: the probes make live requests otherwise.
-    monkeypatch.setattr(
-        service, "_HEALTH_PROBES",
-        tuple((key, lambda: (True, "stub")) for key, _ in service._HEALTH_PROBES),
-    )
-    keys = {c["key"] for c in service.health()["checks"]}
-
-    # PubMed, the Variant Recoder and MyGene are services, not cohorts: they
-    # contribute no genomes and carry no COHORTS entry by design. Everything
-    # else must have one. Adding a probe therefore forces an explicit decision
-    # about which of the two it is, rather than silently failing this join.
-    assert keys - service.NON_COHORT_HEALTH_KEYS == set(COHORTS)
-    assert service._INDIA_KEYS <= keys
-    assert all(COHORTS[k]["sampled_in_india"] for k in service._INDIA_KEYS)
+def test_literature_search_reports_not_configured() -> None:
+    body = client.post("/api/literature/search", json={"query": "MTHFR"}).json()
+    assert body["status"] == "not_configured"
+    assert body["items"] == []
