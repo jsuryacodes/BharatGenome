@@ -16,6 +16,17 @@ import type {
  */
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 
+/**
+ * Absolute API base for fetches made on the server, where a relative URL has
+ * no origin to resolve against. On Vercel we call our own deployment; locally
+ * we fall back to the dev backend port.
+ */
+export function serverApiBaseUrl(): string {
+  if (API_BASE_URL) return API_BASE_URL;
+  const vercelUrl = process.env.VERCEL_URL;
+  return vercelUrl ? `https://${vercelUrl}` : "http://127.0.0.1:8000";
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,

@@ -6,8 +6,7 @@ genomic evidence — and makes the difference understandable.**
 > Research and educational prototype. Not a clinical tool. It does not provide
 > diagnosis, treatment advice, disease prediction, or clinical decision support.
 
-Deployment: _see [Deployment](#deployment) — the live URL is added there once a
-production deploy is verified._
+**Live: <https://bharatgenome.vercel.app>**
 
 ---
 

@@ -1,5 +1,5 @@
 import { Badge, Card } from "@/components/ui";
-import { API_BASE_URL } from "@/lib/api";
+import { serverApiBaseUrl } from "@/lib/api";
 import type { HealthResponse } from "@/lib/types";
 
 const KIND_LABEL = {
@@ -18,7 +18,7 @@ const KIND_LABEL = {
 export async function ProviderStatusTable() {
   let health: HealthResponse | null = null;
   try {
-    const res = await fetch(`${API_BASE_URL || "http://127.0.0.1:8000"}/api/health`, {
+    const res = await fetch(`${serverApiBaseUrl()}/api/health`, {
       cache: "no-store",
     });
     if (res.ok) health = (await res.json()) as HealthResponse;
