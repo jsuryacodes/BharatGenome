@@ -48,12 +48,16 @@ export function SectionHeading({
   title,
   lead,
   align = "left",
+  level = 2,
 }: {
   eyebrow?: string;
   title: string;
   lead?: string;
   align?: "left" | "center";
+  /** Use 1 for the page's own title, so every page has exactly one h1. */
+  level?: 1 | 2;
 }) {
+  const Title = level === 1 ? "h1" : "h2";
   return (
     <div className={align === "center" ? "mx-auto max-w-2xl text-center" : "max-w-2xl"}>
       {eyebrow && (
@@ -64,9 +68,15 @@ export function SectionHeading({
           {eyebrow}
         </p>
       )}
-      <h2 className="text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
+      <Title
+        className={
+          level === 1
+            ? "text-balance text-[2rem] font-semibold leading-[1.08] tracking-tight sm:text-[2.7rem]"
+            : "text-balance text-2xl font-semibold tracking-tight sm:text-3xl"
+        }
+      >
         {title}
-      </h2>
+      </Title>
       {lead && (
         <p className="mt-3 text-[15px] leading-relaxed text-muted sm:text-base">
           {lead}
