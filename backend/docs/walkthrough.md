@@ -26,10 +26,18 @@ runs with an empty `.env` — but two entries change what you will see:
 | Variable | What it does | Without it |
 |---|---|---|
 | `TS_NCBI_API_KEY` | Lifts PubMed from 3 to 10 requests/sec | Literature search still works, slower |
-| `ANTHROPIC_API_KEY` | Writes the report's prose sections | Reports generate with every number, each prose section replaced by the reason it is missing |
+| an LLM key | Writes the report's prose sections | Reports generate with every number, each prose section replaced by the reason it is missing |
 
-Your NCBI key is already in `.env` (that file is gitignored and is never
-committed).
+Pick one LLM provider with `TS_LLM_PROVIDER`:
+
+| Provider | Key | Notes |
+|---|---|---|
+| `anthropic` | `ANTHROPIC_API_KEY` | Default |
+| `gemini` | `GEMINI_API_KEY` | From <https://aistudio.google.com/apikey> |
+| `txgemma` | `HF_TOKEN` | Self-hosting only — see the section at the end |
+
+Your NCBI and Gemini keys are already in `.env`, with `TS_LLM_PROVIDER=gemini`.
+That file is gitignored and is never committed.
 
 Start the server:
 
@@ -195,17 +203,40 @@ Each prose section that was not generated says **why**, in place of the text.
 A silently missing section reads as "nothing to report", which is a different
 claim from "not generated".
 
-With `ANTHROPIC_API_KEY` set in `.env`, drop the flag:
+With an LLM key set in `.env`, drop the flag:
 
 ```bash
 curl -s "http://127.0.0.1:8000/api/report?q=rs1799853&format=markdown" -o report.md
 ```
 
-The executive summary, comparison and literature survey are now written, each
-labelled `_Written by claude-opus-5._`. **Every number in the report still comes
-from the pipeline** — the model is handed the computed figures and is instructed
-to introduce none of its own, cite only the PMIDs it was given, and never
-describe an `unavailable` source as showing absence.
+Takes ~26 s. The executive summary, comparison and literature survey are now
+written, each labelled with the model that wrote it. **Every number in the report
+still comes from the pipeline** — the model is handed the computed figures and is
+instructed to introduce none of its own, cite only the PMIDs it was given, and
+never describe an `unavailable` source as showing absence.
+
+Worth spot-checking once, because it is the property the whole design rests on.
+The generated summary cites an odds ratio for rs1799853:
+
+```
+OR = 0.31, 95% CI: 0.01–5.83; p = 0.439   (PMID: 40092865)
+```
+
+That is not in the abstract. Confirm it came from the retrieved full text rather
+than from the model's memory:
+
+```bash
+python -c "
+from app.sources import pubmed
+ft = pubmed.fetch_fulltext('PMC11904140')
+blob = ' '.join(s['text'] for s in ft['sections'])
+i = blob.find('0.31')
+print(blob[i-110:i+60])
+"
+```
+
+It prints the source sentence — and note the model picked the correct variant's
+row out of a table listing several. That is what the PMC full-text step buys.
 
 JSON instead of Markdown, for a frontend to render:
 
@@ -243,20 +274,54 @@ python -m pytest
 
 ---
 
-## Switching the LLM to TxGemma
+## Switching providers
 
 ```bash
-# in .env
-TS_LLM_PROVIDER=txgemma
-HF_TOKEN=hf_...
+# in .env — pick one
+TS_LLM_PROVIDER=gemini      # GEMINI_API_KEY
+TS_LLM_PROVIDER=anthropic   # ANTHROPIC_API_KEY
 ```
 
-TxGemma is gated: accept the Health AI Developer Foundations terms at
-<https://huggingface.co/google/txgemma-9b-chat> before the token will work.
-`TS_TXGEMMA_BASE_URL` accepts any OpenAI-compatible `/chat/completions`
-endpoint, so a local vLLM or Ollama server works too:
+Check which one is live without spending a request:
 
 ```bash
+curl -s "http://127.0.0.1:8000/api/llm"
+```
+
+### Gemini notes
+
+The **pro** tiers are not on the free quota and return HTTP 429; the **flash**
+models are. `gemini-3.8-flash` is the newest that answers, and is the default.
+
+The 3.x models think before answering, and return that reasoning as `parts`
+flagged `thought: true` in the same content block as the answer. The provider
+filters them — otherwise the model's private reasoning would be pasted into the
+middle of a research report. If a section comes back empty with
+`finishReason=MAX_TOKENS`, the token budget went on thinking: **raise**
+`TS_LLM_MAX_TOKENS`, do not lower it.
+
+### TxGemma
+
+Supported, but not currently runnable through Hugging Face, for two independent
+reasons:
+
+1. **No inference provider serves it.** `google/txgemma-9b-chat` reports
+   `"inference": null` with an empty provider list, so `router.huggingface.co`
+   cannot route it however the token is scoped. You can verify this yourself:
+
+   ```bash
+   curl -s https://huggingface.co/api/models/google/txgemma-9b-chat      | python -c "import json,sys; d=json.load(sys.stdin); print(d.get('inference'), d.get('inferenceProviderMapping'))"
+   ```
+
+2. **The weights are gated.** Request access at
+   <https://huggingface.co/google/txgemma-9b-chat>. Until it is granted, both the
+   router and the file downloads return 403 "not in the authorized list".
+
+So running TxGemma means self-hosting. Once the gate is granted, serve it with
+vLLM, TGI or Ollama and point the base URL at it:
+
+```bash
+TS_LLM_PROVIDER=txgemma
 TS_TXGEMMA_BASE_URL=http://localhost:8000/v1
 ```
 
@@ -264,12 +329,11 @@ Use a `-chat` variant. The `-predict` checkpoints answer Therapeutics Data
 Commons benchmark prompts and return a label, not prose; the provider refuses
 them before spending a request.
 
-A caveat worth stating plainly: TxGemma is fine-tuned on drug-discovery tasks
-whose inputs are SMILES strings and protein sequences. This pipeline produces
-allele-frequency tables and PubMed abstracts, so TxGemma is doing general
-scientific writing here rather than the task it was tuned for, and at 9B it
-writes a noticeably weaker survey than a frontier model. It works and it is
-supported; it is not the default.
+And the substantive caveat, separate from the plumbing: TxGemma is fine-tuned on
+drug-discovery tasks whose inputs are SMILES strings and protein sequences. This
+pipeline produces allele-frequency tables and PubMed abstracts, so TxGemma would
+be doing general scientific writing rather than the task it was tuned for, and at
+9B it writes a weaker survey than either other provider.
 
 ---
 

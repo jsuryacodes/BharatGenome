@@ -6,7 +6,9 @@ return prose or a stated reason for not returning any. Nothing else in the
 service depends on which one ran.
 
     anthropic   (default)  Claude. Writes the report narrative.
-    txgemma     (optional) Google TxGemma via any OpenAI-compatible endpoint.
+    gemini      Google Gemini via the AI Studio REST API.
+    txgemma     Google TxGemma via any OpenAI-compatible endpoint. Self-hosted
+                only -- see the note on the class.
 
 On the choice between them
 --------------------------
@@ -36,6 +38,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.config import (
+    GEMINI_API_KEY,
+    GEMINI_BASE_URL,
+    GEMINI_MODEL,
+    GEMINI_TEMPERATURE,
     LLM_API_KEY,
     LLM_EFFORT,
     LLM_MAX_TOKENS,
@@ -187,6 +193,112 @@ class AnthropicProvider:
         )
 
 
+# --- Gemini ------------------------------------------------------------------
+
+class GeminiProvider:
+    """Google Gemini over the AI Studio REST API.
+
+    Two details that are easy to get wrong and quiet when you do:
+
+    * Gemini supports a real ``systemInstruction``, so the rules go there rather
+      than being prepended to the user turn as they must be for Gemma. Losing
+      them would discard the whole "introduce no numbers of your own" contract.
+    * The 3.x models think before answering, and the thinking is returned as
+      ``parts`` flagged ``thought: true`` in the same content block as the
+      answer. Concatenating every part without checking would paste the model's
+      reasoning into the middle of a research report.
+    """
+
+    name = "gemini"
+
+    def availability(self) -> dict[str, Any]:
+        if not GEMINI_API_KEY:
+            return {"available": False,
+                    "reason": "GEMINI_API_KEY is not set. Create one at "
+                              "https://aistudio.google.com/apikey"}
+        return {"available": True, "model": GEMINI_MODEL,
+                "endpoint": GEMINI_BASE_URL}
+
+    def complete(self, prompt: str, *, max_tokens: int | None = None) -> LLMResult:
+        url = (f"{GEMINI_BASE_URL.rstrip('/')}/models/{GEMINI_MODEL}"
+               f":generateContent")
+        r = request(
+            "POST", url,
+            json={
+                "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "maxOutputTokens": max_tokens or LLM_MAX_TOKENS,
+                    "temperature": GEMINI_TEMPERATURE,
+                },
+            },
+            headers={"x-goog-api-key": GEMINI_API_KEY,
+                     "Content-Type": "application/json"},
+            tries=2, timeout=LLM_TIMEOUT, deadline=float(LLM_TIMEOUT),
+        )
+        if r is None:
+            reason = getattr(request, "last_error", None) or "no response"
+            return LLMResult(status="error", provider=self.name,
+                             model=GEMINI_MODEL,
+                             reason=f"Gemini endpoint unreachable: {reason}")
+        if r.status_code == 429:
+            return LLMResult(
+                status="error", provider=self.name, model=GEMINI_MODEL,
+                reason=f"Gemini quota exhausted for {GEMINI_MODEL} (HTTP 429). "
+                       f"The pro tiers are not on the free quota; a flash model "
+                       f"such as gemini-3.8-flash is.")
+        if r.status_code >= 400:
+            return LLMResult(status="error", provider=self.name,
+                             model=GEMINI_MODEL,
+                             reason=f"Gemini returned HTTP {r.status_code}: "
+                                    f"{(r.text or '')[:300]}")
+
+        body = json_body(r)
+        if not isinstance(body, dict):
+            return LLMResult(status="error", provider=self.name,
+                             model=GEMINI_MODEL,
+                             reason="Gemini returned a non-JSON body")
+
+        candidates = body.get("candidates") or []
+        if not candidates:
+            # A prompt blocked before generation reports why here and nowhere
+            # else; without this the caller sees an unexplained empty answer.
+            blocked = ((body.get("promptFeedback") or {}).get("blockReason"))
+            return LLMResult(
+                status="refused" if blocked else "error", provider=self.name,
+                model=GEMINI_MODEL,
+                reason=(f"Gemini declined the prompt ({blocked})" if blocked
+                        else "Gemini returned no candidate"))
+
+        candidate = candidates[0]
+        finish = candidate.get("finishReason")
+        parts = ((candidate.get("content") or {}).get("parts") or [])
+        # `thought` parts are the model reasoning aloud, not the answer.
+        text = "".join(p.get("text", "") for p in parts
+                       if not p.get("thought")).strip()
+
+        if finish == "SAFETY":
+            return LLMResult(status="refused", provider=self.name,
+                             model=GEMINI_MODEL,
+                             reason="Gemini stopped on a safety classifier")
+        if not text:
+            return LLMResult(
+                status="error", provider=self.name, model=GEMINI_MODEL,
+                reason=(f"Gemini produced no text (finishReason={finish}). "
+                        f"With a thinking model this usually means the token "
+                        f"budget was spent before the answer began; raise "
+                        f"TS_LLM_MAX_TOKENS."))
+
+        usage = body.get("usageMetadata") or {}
+        return LLMResult(
+            status="ok", text=text, provider=self.name,
+            model=body.get("modelVersion") or GEMINI_MODEL,
+            usage={"input_tokens": usage.get("promptTokenCount"),
+                   "output_tokens": usage.get("candidatesTokenCount"),
+                   "thinking_tokens": usage.get("thoughtsTokenCount")},
+        )
+
+
 # --- TxGemma -----------------------------------------------------------------
 
 class TxGemmaProvider:
@@ -278,4 +390,5 @@ class TxGemmaProvider:
         )
 
 
-PROVIDERS = {p.name: p for p in (AnthropicProvider(), TxGemmaProvider())}
+PROVIDERS = {p.name: p for p in (AnthropicProvider(), GeminiProvider(),
+                                 TxGemmaProvider())}

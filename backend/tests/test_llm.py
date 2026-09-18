@@ -7,8 +7,10 @@ silence that a caller reads as an empty answer.
 
 from __future__ import annotations
 
+import json
+
 from app.llm import client
-from app.llm.providers import PROVIDERS, TxGemmaProvider
+from app.llm.providers import PROVIDERS, GeminiProvider, TxGemmaProvider
 
 
 def test_disabled_reports_why(monkeypatch):
@@ -23,7 +25,8 @@ def test_unknown_provider_names_the_valid_ones(monkeypatch):
     monkeypatch.setattr(client, "LLM_PROVIDER", "gpt-9")
     result = client.complete("write something")
     assert result.status == "not_configured"
-    assert "anthropic" in result.reason and "txgemma" in result.reason
+    for name in ("anthropic", "gemini", "txgemma"):
+        assert name in result.reason
 
 
 def test_dispatch_reaches_the_selected_provider(monkeypatch):
@@ -140,3 +143,117 @@ def test_txgemma_http_error_carries_the_detail(monkeypatch):
     result = TxGemmaProvider().complete("instruction")
     assert result.status == "error"
     assert "403" in result.reason and "gated" in result.reason
+
+
+# --- Gemini -------------------------------------------------------------------
+
+class _GeminiResponse:
+    def __init__(self, payload, status_code=200):
+        self._payload = payload
+        self.status_code = status_code
+        self.text = json.dumps(payload)
+
+    def json(self):
+        return self._payload
+
+
+def _gemini(monkeypatch, payload, status_code=200):
+    sent = {}
+
+    def fake_request(method, url, **kw):
+        sent["url"] = url
+        sent["json"] = kw.get("json") or {}
+        sent["headers"] = kw.get("headers") or {}
+        return _GeminiResponse(payload, status_code)
+
+    monkeypatch.setattr("app.llm.providers.request", fake_request)
+    monkeypatch.setattr("app.llm.providers.GEMINI_API_KEY", "k")
+    return sent, GeminiProvider().complete("instruction")
+
+
+def test_gemini_without_a_key_points_at_ai_studio(monkeypatch):
+    monkeypatch.setattr("app.llm.providers.GEMINI_API_KEY", "")
+    state = GeminiProvider().availability()
+    assert state["available"] is False
+    assert "GEMINI_API_KEY" in state["reason"]
+
+
+def test_gemini_uses_a_real_system_instruction(monkeypatch):
+    """Gemini, unlike Gemma, has a systemInstruction field. The rules belong
+    there; putting them in the user turn or dropping them would discard the
+    whole 'introduce no numbers of your own' contract."""
+    sent, result = _gemini(monkeypatch, {
+        "candidates": [{"content": {"parts": [{"text": "narrative"}]},
+                        "finishReason": "STOP"}],
+        "modelVersion": "gemini-3.8-flash",
+    })
+    assert result.ok and result.text == "narrative"
+    system = sent["json"]["systemInstruction"]["parts"][0]["text"]
+    assert "Never state a genomic figure" in system
+    assert sent["json"]["contents"][0]["parts"][0]["text"] == "instruction"
+    assert sent["headers"]["x-goog-api-key"] == "k"
+
+
+def test_gemini_thought_parts_never_reach_the_report(monkeypatch):
+    """The 3.x models return their reasoning as parts flagged `thought` in the
+    same block as the answer. Concatenating blindly pastes the model thinking
+    aloud into the middle of a research report."""
+    _, result = _gemini(monkeypatch, {
+        "candidates": [{"content": {"parts": [
+            {"text": "Let me work through the frequencies...", "thought": True},
+            {"text": "The Indian MAF is lower."},
+        ]}, "finishReason": "STOP"}],
+    })
+    assert result.text == "The Indian MAF is lower."
+    assert "work through" not in result.text
+
+
+def test_gemini_reports_usage_including_thinking(monkeypatch):
+    _, result = _gemini(monkeypatch, {
+        "candidates": [{"content": {"parts": [{"text": "x"}]},
+                        "finishReason": "STOP"}],
+        "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 2,
+                          "thoughtsTokenCount": 40},
+    })
+    assert result.usage == {"input_tokens": 10, "output_tokens": 2,
+                            "thinking_tokens": 40}
+
+
+def test_gemini_quota_error_names_the_working_tier(monkeypatch):
+    _, result = _gemini(monkeypatch, {"error": {"code": 429}}, status_code=429)
+    assert result.status == "error"
+    assert "quota" in result.reason and "flash" in result.reason
+
+
+def test_gemini_blocked_prompt_is_a_refusal_with_a_reason(monkeypatch):
+    """A prompt blocked before generation reports why in promptFeedback and
+    nowhere else; without reading it the caller sees an unexplained blank."""
+    _, result = _gemini(monkeypatch, {"promptFeedback": {"blockReason": "SAFETY"}})
+    assert result.status == "refused"
+    assert "SAFETY" in result.reason
+
+
+def test_gemini_safety_stop_is_a_refusal(monkeypatch):
+    _, result = _gemini(monkeypatch, {
+        "candidates": [{"content": {"parts": []}, "finishReason": "SAFETY"}]})
+    assert result.status == "refused"
+
+
+def test_gemini_empty_text_explains_the_token_budget(monkeypatch):
+    """A thinking model that spends its whole budget reasoning returns no text
+    at all. 'Empty response' is useless; the cause is actionable."""
+    _, result = _gemini(monkeypatch, {
+        "candidates": [{"content": {"parts": [
+            {"text": "thinking...", "thought": True}]},
+            "finishReason": "MAX_TOKENS"}]})
+    assert result.status == "error"
+    assert "MAX_TOKENS" in result.reason
+    assert "TS_LLM_MAX_TOKENS" in result.reason
+
+
+def test_gemini_unreachable_is_an_error_not_an_empty_answer(monkeypatch):
+    monkeypatch.setattr("app.llm.providers.request", lambda *a, **kw: None)
+    monkeypatch.setattr("app.llm.providers.GEMINI_API_KEY", "k")
+    result = GeminiProvider().complete("instruction")
+    assert result.status == "error"
+    assert "unreachable" in result.reason

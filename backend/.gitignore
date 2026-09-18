@@ -3,6 +3,10 @@ __pycache__/
 .venv/
 venv/
 .env
+# The root .gitignore uses `.env*`, which swallows the template along with the
+# real file. The template carries every configuration option this service has,
+# so it has to ship; only the filled-in `.env` must not.
+!.env.example
 cache/*.json
 data/*.vcf
 data/*.vcf.gz

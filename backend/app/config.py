@@ -158,7 +158,7 @@ COHORTS = {
 # model, a missing key or a refused request costs the report its narrative and
 # nothing else.
 LLM_ENABLED = os.getenv("TS_LLM_ENABLED", "1") != "0"
-#: anthropic | txgemma. See app/llm/providers.py for what each one is for.
+#: anthropic | gemini | txgemma. See app/llm/providers.py for what each is for.
 LLM_PROVIDER = os.getenv("TS_LLM_PROVIDER", "anthropic").strip().lower()
 LLM_MAX_TOKENS = int(os.getenv("TS_LLM_MAX_TOKENS", "8000"))
 LLM_TIMEOUT = int(os.getenv("TS_LLM_TIMEOUT", "180"))
@@ -167,6 +167,16 @@ LLM_TIMEOUT = int(os.getenv("TS_LLM_TIMEOUT", "180"))
 LLM_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 LLM_MODEL = os.getenv("TS_LLM_MODEL", "claude-opus-5")
 LLM_EFFORT = os.getenv("TS_LLM_EFFORT", "medium")
+
+# -- Gemini (Google AI Studio) --
+# generativelanguage.googleapis.com. Unlike Gemma, Gemini takes a real
+# systemInstruction, so the "invent no numbers" contract goes where it belongs
+# rather than being folded into the user turn.
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("TS_GEMINI_MODEL", "gemini-3.8-flash")
+GEMINI_BASE_URL = os.getenv(
+    "TS_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta")
+GEMINI_TEMPERATURE = float(os.getenv("TS_GEMINI_TEMPERATURE", "0.3"))
 
 # -- TxGemma (optional) --
 # TxGemma is Google's Gemma-2-derived family trained on Therapeutics Data
