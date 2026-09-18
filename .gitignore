@@ -53,3 +53,6 @@ __pycache__/
 
 # stray curl artifacts
 -w
+
+# stray archive, not part of the project
+backend zip.zip
