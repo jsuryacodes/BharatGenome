@@ -1,43 +1,34 @@
 import Link from "next/link";
+import { LADDER } from "./ladder";
 
-const FLOW = [
-  { label: "DNA", href: "#dna", note: "the instructions" },
-  { label: "Gene", href: "#gene", note: "a stretch with a job" },
-  { label: "Variant", href: "#variant", note: "where people differ" },
-  { label: "Population", href: "#population", note: "whom we measured" },
-  { label: "Reference data", href: "#reference-panel", note: "what research leans on" },
-  {
-    label: "Global vs Indian comparison",
-    href: "#population-representation",
-    note: "the gap, quantified",
-  },
-  { label: "Evidence", href: "#transferability", note: "literature and confidence" },
-  { label: "Research insight", href: "#approach", note: "something you can act on" },
-];
-
-/** Ties the educational material back to the actual product workflow. */
+/** Ties the educational material back to the actual product workflow.
+ *  Every href is a LADDER id, so every anchor resolves on this page. */
 export function ConceptFlow() {
   return (
     <div className="rounded-xl border border-border bg-surface p-5">
-      <ol className="space-y-0">
-        {FLOW.map((step, i) => (
-          <li key={step.label}>
+      <ol className="relative space-y-0">
+        {/* drawn connector */}
+        <span
+          aria-hidden
+          className="absolute left-[1.05rem] top-4 bottom-8 w-px bg-gradient-to-b from-accent/50 via-border to-global/50"
+        />
+        {LADDER.map((step, i) => (
+          <li key={step.id} className="relative">
             <Link
-              href={step.href}
-              className="flex flex-wrap items-baseline gap-x-3 rounded-lg px-3 py-2 transition-colors hover:bg-bg"
+              href={`#${step.id}`}
+              className="group flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-lg py-2 pl-9 pr-3 transition-colors hover:bg-bg"
             >
-              <span className="text-xs tabular-nums text-muted">
-                {String(i + 1).padStart(2, "0")}
-              </span>
-              <span className="font-semibold">{step.label}</span>
-              <span className="text-sm text-muted">{step.note}</span>
-            </Link>
-            {i < FLOW.length - 1 && (
               <span
                 aria-hidden
-                className="ml-[1.35rem] block h-3 w-px bg-border"
-              />
-            )}
+                className="absolute left-[0.55rem] top-3 flex h-4 w-4 items-center justify-center rounded-full border border-border bg-surface text-[9px] tabular-nums text-muted transition-colors group-hover:border-accent group-hover:bg-accent-soft group-hover:text-accent"
+              >
+                {i + 1}
+              </span>
+              <span className="font-semibold transition-colors group-hover:text-accent">
+                {step.label}
+              </span>
+              <span className="text-sm text-muted">{step.note}</span>
+            </Link>
           </li>
         ))}
       </ol>

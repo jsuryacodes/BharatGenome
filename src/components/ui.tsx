@@ -3,13 +3,18 @@ import type { ReactNode } from "react";
 export function Card({
   children,
   className = "",
+  interactive = false,
 }: {
   children: ReactNode;
   className?: string;
+  /** Adds the shared hover-lift treatment used on grids of cards. */
+  interactive?: boolean;
 }) {
   return (
     <div
-      className={`rounded-xl border border-border bg-surface p-5 ${className}`}
+      className={`rounded-2xl border border-border bg-surface p-5 sm:p-6 ${
+        interactive ? "lift" : ""
+      } ${className}`}
     >
       {children}
     </div>
@@ -42,22 +47,31 @@ export function SectionHeading({
   eyebrow,
   title,
   lead,
+  align = "left",
 }: {
   eyebrow?: string;
   title: string;
   lead?: string;
+  align?: "left" | "center";
 }) {
   return (
-    <div className="max-w-2xl">
+    <div className={align === "center" ? "mx-auto max-w-2xl text-center" : "max-w-2xl"}>
       {eyebrow && (
-        <p className="mb-2 text-xs font-semibold uppercase tracking-[0.14em] text-accent">
+        <p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-accent">
+          {align === "left" && (
+            <span aria-hidden className="h-px w-6 bg-accent/50" />
+          )}
           {eyebrow}
         </p>
       )}
-      <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+      <h2 className="text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
         {title}
       </h2>
-      {lead && <p className="mt-3 text-[15px] leading-relaxed text-muted">{lead}</p>}
+      {lead && (
+        <p className="mt-3 text-[15px] leading-relaxed text-muted sm:text-base">
+          {lead}
+        </p>
+      )}
     </div>
   );
 }
@@ -72,11 +86,9 @@ export function Callout({
   children: ReactNode;
 }) {
   const cls =
-    tone === "warn"
-      ? "border-warn/30 bg-warn-soft"
-      : "border-border bg-surface";
+    tone === "warn" ? "border-warn/30 bg-warn-soft" : "border-border bg-surface";
   return (
-    <div className={`rounded-xl border p-4 text-sm leading-relaxed ${cls}`}>
+    <div className={`rounded-2xl border p-4 text-sm leading-relaxed sm:p-5 ${cls}`}>
       {title && <p className="mb-1 font-semibold">{title}</p>}
       <div className="text-muted">{children}</div>
     </div>
@@ -94,10 +106,20 @@ export function Stat({
   hint?: string;
 }) {
   return (
-    <div className="rounded-lg border border-border bg-bg px-4 py-3">
+    <div className="rounded-xl border border-border bg-bg px-4 py-3">
       <p className="text-xs uppercase tracking-wide text-muted">{label}</p>
-      <p className="mt-1 text-xl font-semibold tabular-nums">{value}</p>
+      <p className="mt-1 text-xl font-semibold tabular-nums sm:text-2xl">{value}</p>
       {hint && <p className="mt-0.5 text-xs text-muted">{hint}</p>}
     </div>
+  );
+}
+
+/** Marks any conceptual/teaching visual so it is never mistaken for data. */
+export function IllustrativeTag({ children }: { children?: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-warn/30 bg-bg px-2.5 py-0.5 text-xs font-semibold text-warn">
+      <span aria-hidden>▲</span>
+      {children ?? "Illustrative — not real data"}
+    </span>
   );
 }

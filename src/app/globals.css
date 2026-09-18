@@ -2,6 +2,7 @@
 
 :root {
   --bg: #fbfaf8;
+  --bg-deep: #f4f1ec;
   --surface: #ffffff;
   --border: #e6e2da;
   --fg: #16130f;
@@ -12,10 +13,12 @@
   --global-soft: #eaf1f8;
   --warn: #8a6d1f;
   --warn-soft: #fbf5e3;
+  --grid: rgba(22, 19, 15, 0.055);
 }
 
 @theme inline {
   --color-bg: var(--bg);
+  --color-bg-deep: var(--bg-deep);
   --color-surface: var(--surface);
   --color-border: var(--border);
   --color-fg: var(--fg);
@@ -33,6 +36,7 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #14120f;
+    --bg-deep: #0e0c0a;
     --surface: #1c1916;
     --border: #322d27;
     --fg: #f2efe9;
@@ -43,15 +47,85 @@
     --global-soft: #15212c;
     --warn: #d9b44a;
     --warn-soft: #262013;
+    --grid: rgba(242, 239, 233, 0.05);
   }
 }
 
 * { border-color: var(--border); }
 
+html { scroll-behavior: smooth; }
+
 body {
   background: var(--bg);
   color: var(--fg);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow-x: hidden;
+}
+
+::selection { background: var(--accent-soft); color: var(--accent); }
+
+:where(a, button, summary, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .prose-tight p { max-width: 68ch; }
+
+/* --- Scientific grid field, used behind hero + section breaks --------- */
+.field-grid {
+  background-image:
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 80% 70% at 50% 0%, #000 30%, transparent 78%);
+}
+
+/* --- Reveal-on-scroll (paired with <Reveal />) ------------------------ */
+.reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition: opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+.reveal[data-shown="true"] { opacity: 1; transform: none; }
+
+/* --- Concept animations ---------------------------------------------- */
+@keyframes helix-drift {
+  from { transform: translateY(0); }
+  to { transform: translateY(-64px); }
+}
+@keyframes trace {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes pulse-soft {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+@keyframes marquee-x {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+.anim-helix { animation: helix-drift 9s linear infinite; }
+.anim-pulse-soft { animation: pulse-soft 3.2s ease-in-out infinite; }
+.anim-trace {
+  stroke-dasharray: var(--len, 600);
+  stroke-dashoffset: var(--len, 600);
+  animation: trace 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.anim-marquee { animation: marquee-x 38s linear infinite; }
+
+/* --- Shared interaction polish --------------------------------------- */
+.lift { transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease; }
+.lift:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--accent) 38%, transparent); }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .reveal { opacity: 1; transform: none; transition: none; }
+  .anim-helix, .anim-pulse-soft, .anim-trace, .anim-marquee { animation: none; }
+  .anim-trace { stroke-dashoffset: 0; }
+  .lift:hover { transform: none; }
+}

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Badge, Callout, Card, Stat } from "@/components/ui";
 import { LiteratureList } from "@/features/literature/literature-list";
 import { ComparisonPanel } from "@/features/population-comparison/comparison-panel";
-import type { AnalyzeResponse } from "@/lib/types";
+import type { AnalyzeResponse, EvidenceAssessment } from "@/lib/types";
 import { StatusBadge } from "./status";
 
 function Section({
@@ -17,14 +17,18 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section className="scroll-mt-20">
-      <div className="mb-3 flex items-baseline gap-3">
-        <span className="text-xs font-semibold tabular-nums text-accent">
+    <section className="scroll-mt-20 border-t border-border pt-8 first:border-0 first:pt-0">
+      <div className="mb-4 flex items-start gap-3 sm:gap-4">
+        <span className="mt-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-accent/25 bg-accent-soft font-mono text-[11px] font-semibold tabular-nums text-accent">
           {String(index).padStart(2, "0")}
         </span>
-        <div>
-          <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-          {lead && <p className="mt-1 text-sm text-muted">{lead}</p>}
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold tracking-tight sm:text-xl">
+            {title}
+          </h2>
+          {lead && (
+            <p className="mt-1 text-sm leading-relaxed text-muted">{lead}</p>
+          )}
         </div>
       </div>
       {children}
@@ -39,11 +43,52 @@ const CONFIDENCE_LABEL = {
   high: "High",
 } as const;
 
+const CONFIDENCE_STEP = {
+  unknown: 0,
+  low: 1,
+  moderate: 2,
+  high: 3,
+} as const;
+
+/** Segmented meter: colour is decorative, the label carries the meaning. */
+function ConfidenceMeter({ assessment }: { assessment: EvidenceAssessment }) {
+  const level = assessment.confidence;
+  const filled = CONFIDENCE_STEP[level];
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <span className="text-xs font-medium uppercase tracking-wide text-muted">
+        Confidence
+      </span>
+      <Badge tone={level === "unknown" ? "warn" : level === "high" ? "indian" : "neutral"}>
+        {CONFIDENCE_LABEL[level]}
+      </Badge>
+      <span
+        role="meter"
+        aria-valuemin={0}
+        aria-valuemax={3}
+        aria-valuenow={filled}
+        aria-valuetext={`${CONFIDENCE_LABEL[level]} confidence`}
+        className="flex gap-1"
+      >
+        {[0, 1, 2].map((i) => (
+          <span
+            key={i}
+            aria-hidden
+            className={`h-1.5 w-8 rounded-full ${
+              i < filled ? "bg-accent" : "bg-border"
+            }`}
+          />
+        ))}
+      </span>
+    </div>
+  );
+}
+
 export function ResultView({ result }: { result: AnalyzeResponse }) {
   const { identity, comparison, literature, provenance, limitations } = result;
 
   return (
-    <div className="space-y-12">
+    <div className="space-y-10">
       {/* 1 — identity */}
       <Section
         index={1}
@@ -51,9 +96,9 @@ export function ResultView({ result }: { result: AnalyzeResponse }) {
         lead="What BharatGenome understood your query to refer to."
       >
         <Card>
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-lg font-semibold">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="break-all font-mono text-xl font-semibold tracking-tight">
                 {identity.resolved_query}
               </span>
               <Badge>{identity.kind}</Badge>
@@ -83,7 +128,9 @@ export function ResultView({ result }: { result: AnalyzeResponse }) {
             />
           </div>
           {identity.message && (
-            <p className="mt-4 text-sm text-muted">{identity.message}</p>
+            <p className="mt-4 border-t border-border pt-4 text-sm leading-relaxed text-muted">
+              {identity.message}
+            </p>
           )}
         </Card>
       </Section>
@@ -110,7 +157,7 @@ export function ResultView({ result }: { result: AnalyzeResponse }) {
               hint="both sides present"
             />
           </div>
-          <p className="mt-4 text-sm leading-relaxed text-muted">
+          <p className="mt-4 border-t border-border pt-4 text-sm leading-relaxed text-muted">
             A frequency only describes the population it was measured in. Indian
             population structure is deep and regional, so a single aggregate
             Indian figure is itself a simplification — it is a much closer
@@ -141,25 +188,19 @@ export function ResultView({ result }: { result: AnalyzeResponse }) {
       >
         <Card>
           <p className="text-[15px] leading-relaxed">{comparison.summary}</p>
-          <div className="mt-4 flex flex-wrap items-center gap-2">
-            <span className="text-xs uppercase tracking-wide text-muted">
-              Confidence
-            </span>
-            <Badge
-              tone={
-                comparison.evidence_assessment.confidence === "unknown"
-                  ? "warn"
-                  : "neutral"
-              }
-            >
-              {CONFIDENCE_LABEL[comparison.evidence_assessment.confidence]}
-            </Badge>
+          <div className="mt-5 border-t border-border pt-4">
+            <ConfidenceMeter assessment={comparison.evidence_assessment} />
+            <ul className="mt-3 space-y-1.5 text-sm leading-relaxed text-muted">
+              {comparison.evidence_assessment.rationale.map((r) => (
+                <li key={r} className="flex gap-2">
+                  <span aria-hidden className="text-accent">
+                    ·
+                  </span>
+                  <span>{r}</span>
+                </li>
+              ))}
+            </ul>
           </div>
-          <ul className="mt-3 space-y-1.5 text-sm text-muted">
-            {comparison.evidence_assessment.rationale.map((r) => (
-              <li key={r}>• {r}</li>
-            ))}
-          </ul>
         </Card>
         {result.evidence.length > 0 && (
           <ul className="mt-4 grid gap-3 md:grid-cols-2">
@@ -169,7 +210,7 @@ export function ResultView({ result }: { result: AnalyzeResponse }) {
                   <Badge tone={item.kind === "caveat" ? "warn" : "indian"}>
                     {item.kind.replace("_", " ")}
                   </Badge>
-                  <p className="mt-2 text-sm leading-relaxed">{item.statement}</p>
+                  <p className="mt-2.5 text-sm leading-relaxed">{item.statement}</p>
                 </Card>
               </li>
             ))}
@@ -195,10 +236,13 @@ export function ResultView({ result }: { result: AnalyzeResponse }) {
         <div className="grid gap-4 md:grid-cols-2">
           <Card>
             <h3 className="text-base font-semibold">Sources consulted</h3>
-            <ul className="mt-3 space-y-2.5 text-sm">
+            <ul className="mt-3 divide-y divide-border text-sm">
               {provenance.sources.map((s) => (
-                <li key={s.provider_id} className="flex items-start justify-between gap-3">
-                  <span>
+                <li
+                  key={s.provider_id}
+                  className="flex flex-wrap items-start justify-between gap-2 py-2.5 first:pt-0 last:pb-0"
+                >
+                  <span className="min-w-0">
                     <span className="font-medium">{s.label}</span>
                     <span className="block text-xs text-muted">
                       {s.kind.replace(/_/g, " ")}
@@ -211,7 +255,7 @@ export function ResultView({ result }: { result: AnalyzeResponse }) {
                 </li>
               ))}
             </ul>
-            <p className="mt-4 text-xs text-muted">
+            <p className="mt-4 border-t border-border pt-3 text-xs tabular-nums text-muted">
               Generated {new Date(provenance.generated_at).toLocaleString()}
             </p>
           </Card>

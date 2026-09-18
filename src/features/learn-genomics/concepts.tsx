@@ -1,5 +1,13 @@
 import type { Concept } from "./concept-card";
-import { BaseStrip, Chips, TwoBars } from "./concept-card";
+import {
+  BaseLadder,
+  BaseStrip,
+  Chips,
+  DotGrid,
+  PeopleStrip,
+  ReferenceTemplate,
+  TwoBars,
+} from "./concept-card";
 
 export interface ConceptGroup {
   id: string;
@@ -21,7 +29,7 @@ export const CONCEPT_GROUPS: ConceptGroup[] = [
           "DNA is a long chemical instruction manual carried inside almost every cell in your body. It holds the information a cell needs to build and run itself.",
         analogy:
           "a very long book written in a four-letter alphabet, copied into every room of a house.",
-        visual: <BaseStrip />,
+        visual: <BaseLadder variantRung={-1} />,
         whyItMatters:
           "Everything BharatGenome compares is ultimately a difference in this text between groups of people.",
       },
@@ -81,7 +89,7 @@ export const CONCEPT_GROUPS: ConceptGroup[] = [
           "A variant is a spot where people's DNA differs — one letter swapped, or a short stretch inserted or deleted.",
         analogy:
           "a typo that appears in some printings of a book but not others. Most typos change nothing; a few change the meaning.",
-        visual: <BaseStrip highlight={3} />,
+        visual: <PeopleStrip />,
         whyItMatters:
           "Variants are the objects BharatGenome compares. How common a variant is can differ a lot between populations.",
       },
@@ -91,6 +99,7 @@ export const CONCEPT_GROUPS: ConceptGroup[] = [
         simple:
           "A SNP (single nucleotide polymorphism) is the most common kind of variant: exactly one letter differs, and that difference is reasonably common in at least some population.",
         analogy: "a single-character typo, as opposed to a whole missing paragraph.",
+        visual: <BaseStrip highlight={3} />,
         whyItMatters:
           "Most frequency comparisons — and most of the research that depends on them — are about SNPs.",
       },
@@ -101,8 +110,19 @@ export const CONCEPT_GROUPS: ConceptGroup[] = [
           "An allele is one of the alternative versions found at a variant position. If some people have A there and others have G, then A and G are the two alleles.",
         analogy:
           "the two spellings of a word that both appear in print — 'colour' and 'color'. Each spelling is an allele.",
+        visual: <BaseLadder variantRung={2} />,
         whyItMatters:
           "The Indian-vs-global comparison is literally a comparison of how common each allele is.",
+      },
+      {
+        id: "population",
+        term: "What is a population?",
+        simple:
+          "In genomics, a population is a group of people studied together, usually because of shared ancestry or geography. A frequency is always a statement about a specific population.",
+        analogy:
+          "a survey sample. 'What do people think?' is meaningless until you say which people were asked.",
+        whyItMatters:
+          "India is not one population — it is many, with deep structure. Even 'Indian' is a simplification, and BharatGenome says so on every result.",
       },
       {
         id: "allele-frequency",
@@ -112,7 +132,10 @@ export const CONCEPT_GROUPS: ConceptGroup[] = [
         analogy:
           "asking a crowd which spelling they use and reporting the split. The answer describes that crowd — ask a different crowd and you may get a different split.",
         visual: (
-          <TwoBars left={0.6} right={0.8} leftLabel="Group A" rightLabel="Group B" />
+          <DotGrid
+            percent={60}
+            caption="60 of 100 copies counted in this group are A — that is a 60% allele frequency. Ask a different group and the picture changes."
+          />
         ),
         whyItMatters:
           "This is the single number at the heart of BharatGenome. The whole product exists because it is not the same everywhere.",
@@ -131,19 +154,9 @@ export const CONCEPT_GROUPS: ConceptGroup[] = [
   },
   {
     id: "populations",
-    title: "3 · Populations and reference data",
+    title: "3 · Reference data",
     lead: "Where the numbers in genomics actually come from — and whom they describe.",
     concepts: [
-      {
-        id: "population",
-        term: "What is a population?",
-        simple:
-          "In genomics, a population is a group of people studied together, usually because of shared ancestry or geography. A frequency is always a statement about a specific population.",
-        analogy:
-          "a survey sample. 'What do people think?' is meaningless until you say which people were asked.",
-        whyItMatters:
-          "India is not one population — it is many, with deep structure. Even 'Indian' is a simplification, and BharatGenome says so on every result.",
-      },
       {
         id: "reference-genome",
         term: "What is a reference genome?",
@@ -151,6 +164,7 @@ export const CONCEPT_GROUPS: ConceptGroup[] = [
           "A reference genome is one agreed-upon sequence used as a shared coordinate system, so everyone can describe positions the same way. It is a map, not an ideal or 'correct' genome.",
         analogy:
           "street numbering for a city. Useful because everyone agrees on it, not because house number 1 is the best house.",
+        visual: <ReferenceTemplate />,
         whyItMatters:
           "Coordinates come from the reference. It is a standard for locating things, and should not be read as what a genome 'should' look like.",
       },
@@ -273,6 +287,7 @@ export const CONCEPT_GROUPS: ConceptGroup[] = [
           "India holds a large share of humanity and a distinctive, highly structured pattern of genetic diversity shaped by its population history. That diversity is thinly covered in widely used reference resources.",
         analogy:
           "a library with one wall of shelves left largely unfilled — you cannot tell what you are missing until you look.",
+        visual: <Chips items={["many groups", "deep structure", "thin coverage"]} />,
         whyItMatters:
           "It is the reason BharatGenome makes Indian evidence the default side of every comparison rather than an optional filter.",
       },

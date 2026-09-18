@@ -50,3 +50,6 @@ __pycache__/
 
 # vercel
 .vercel
+
+# stray curl artifacts
+-w
