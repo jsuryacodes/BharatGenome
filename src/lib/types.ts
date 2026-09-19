@@ -23,7 +23,8 @@ export type ProviderStatus =
 
 export interface GenomicIdentity {
   resolved_query: string;
-  kind: Exclude<QueryKind, "auto">;
+  /** What the resolver decided the query is; a genomic range reads as "region". */
+  kind: Exclude<QueryKind, "auto"> | "region";
   gene_symbol: string | null;
   rsid: string | null;
   chromosome: string | null;
@@ -152,16 +153,20 @@ export interface LiteratureSearchRequest {
   limit?: number;
 }
 
+/** GET /api/health — live reachability of every upstream source. */
 export interface HealthResponse {
-  status: "ok";
-  version: string;
-  providers: ProviderHealth[];
+  checks: HealthCheck[];
+  all_up: boolean;
+  india_sources_up: boolean;
+  note: string | null;
+  warning: string | null;
+  safety: string;
 }
 
-export interface ProviderHealth {
-  provider_id: string;
-  label: string;
-  kind: ProvenanceSource["kind"];
-  configured: boolean;
-  detail: string;
+export interface HealthCheck {
+  /** Stable source key (genomeindia, indigen, 1000genomes, gnomad, pubmed, ...). */
+  key: string;
+  /** Display label; may carry the failure reason appended to it. */
+  source: string;
+  up: boolean;
 }

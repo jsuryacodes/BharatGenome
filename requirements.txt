@@ -1,5 +1,10 @@
 # Vercel installs this at the repo root for the Python function in api/.
-# Keep in sync with backend/requirements.txt.
+# Keep in sync with backend/requirements.txt -- every package the API imports
+# must be here, or the function fails on import and every /api/* call is a 500.
+# (uvicorn, pandas and matplotlib are local-only and deliberately left out.)
 fastapi==0.120.4
 pydantic==2.12.4
 httpx==0.28.1
+requests==2.32.3
+python-dotenv==1.2.3
+anthropic>=0.75,<2

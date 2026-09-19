@@ -174,3 +174,84 @@ def test_health_keys_match_the_cohort_keys(monkeypatch):
     assert keys - service.NON_COHORT_HEALTH_KEYS == set(COHORTS)
     assert service._INDIA_KEYS <= keys
     assert all(COHORTS[k]["sampled_in_india"] for k in service._INDIA_KEYS)
+
+
+# --- POST /api/analyze: the contract the Next.js Explore page renders --------
+GENE_SAMPLE = {
+    **SAMPLE,
+    "query": "MTHFR",
+    "query_type": "gene",
+    "gene_symbol": "MTHFR",
+    "normalized": {"raw": "MTHFR", "kind": "gene", "canonical": "MTHFR",
+                   "status": "ok", "gene_symbol": "MTHFR", "chrom": "1",
+                   "start": 11785723, "end": 11806455, "notes": []},
+    "sources": {
+        "indigen": {"source": "IndiGen (CSIR-IGIB)", "status": "ok",
+                    "frequencies": [], "variants_total": 402},
+        "genomeindia": {"source": "GenomeIndia (GI-DB)", "status": "unavailable",
+                        "reason": "GI-DB upstream database is down",
+                        "frequencies": []},
+        "gnomad": {"source": "gnomAD v4", "status": "n/a",
+                   "reason": "no gene-level endpoint", "frequencies": []},
+    },
+    "coverage": {**SAMPLE["coverage"], "global_sources_ok": [],
+                 "india_sources_failed": ["genomeindia"],
+                 "sources_failed": ["genomeindia"]},
+    "assessment": {**SAMPLE["assessment"], "label": "GENE_SCAN",
+                   "label_text": "Gene query", "score": None,
+                   "frequencies_compared": {}},
+    "gene_scan": {
+        "gene": "MTHFR", "n_variants_in_catalogue": 402,
+        "n_with_india_frequency": 402, "n_comparable_to_european": 101,
+        "n_india_enriched": 5, "caveat": "Annotated European frequencies.",
+        "protein_altering_divergent": [{
+            "rsid": "rs2274976", "chrom": "chr1", "pos": 11790870, "ref": "C",
+            "alt": "T", "consequence": "nonsynonymous SNV", "maf_india": 0.167,
+            "maf_european_annotated": 0.0442, "fold_change_vs_european": 3.78}],
+        "india_enriched": [], "top_divergent": [{
+            "rsid": "rs2274976", "chrom": "chr1", "pos": 11790870, "ref": "C",
+            "alt": "T", "maf_india": 0.167, "maf_european_annotated": 0.0442}],
+    },
+}
+
+
+def test_analyze_translates_a_variant_lookup(monkeypatch):
+    sample = {**SAMPLE, "assessment": {
+        **SAMPLE["assessment"],
+        "frequencies_compared": {"india_sampled_maf": 0.031,
+                                 "european_ancestry_maf": 0.12,
+                                 "global_maf": 0.05}}}
+    monkeypatch.setattr("app.api.analyze.service.lookup", lambda *a, **k: sample)
+    r = client.post("/api/analyze", json={"query": "rs1799853", "kind": "auto"})
+    assert r.status_code == 200
+    body = r.json()
+    assert set(body) == {"query", "identity", "indian_population_data",
+                         "global_population_data", "comparison", "evidence",
+                         "literature", "provenance", "limitations"}
+    deltas = {d["allele"]: d for d in body["comparison"]["allele_frequency_deltas"]}
+    assert deltas["MAF · European ancestry"]["direction"] == "higher_in_global"
+    # Nothing to compare against is reported as such, never as a zero.
+    assert deltas["MAF · South Asian diaspora"]["direction"] == "unknown"
+
+
+def test_analyze_gene_keeps_an_unavailable_source_visible(monkeypatch):
+    monkeypatch.setattr("app.api.analyze.service.lookup", lambda *a, **k: GENE_SAMPLE)
+    body = client.post("/api/analyze", json={"query": "MTHFR"}).json()
+    indian = body["indian_population_data"]
+    assert indian[0]["provider_id"] == "indigen" and indian[0]["status"] == "ok"
+    gidb = next(e for e in indian if e["provider_id"] == "genomeindia")
+    assert gidb["status"] == "error", "a down source must never read as no_data"
+    row = body["comparison"]["allele_frequency_deltas"][0]
+    assert row["allele"] == "rs2274976 C>T"
+    assert row["direction"] == "higher_in_indian"
+    assert len(body["comparison"]["allele_frequency_deltas"]) == 1  # de-duplicated
+
+
+def test_analyze_reports_a_pipeline_failure_as_502(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("upstream exploded")
+
+    monkeypatch.setattr("app.api.analyze.service.lookup", boom)
+    r = client.post("/api/analyze", json={"query": "MTHFR"})
+    assert r.status_code == 502
+    assert "upstream exploded" in r.json()["detail"]

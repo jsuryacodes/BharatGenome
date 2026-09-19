@@ -2,12 +2,17 @@ import { Badge, Card } from "@/components/ui";
 import { serverApiBaseUrl } from "@/lib/api";
 import type { HealthResponse } from "@/lib/types";
 
-const KIND_LABEL = {
-  indian_population: "Indian population",
-  global_reference: "Global reference",
-  literature: "Literature",
-  annotation: "Annotation",
-} as const;
+/** Health keys are stable source ids; this is what each one contributes. */
+const KIND_LABEL: Record<string, string> = {
+  genomeindia: "Indian population",
+  indigen: "Indian population",
+  csir_alu: "Indian population",
+  "1000genomes": "Global reference",
+  gnomad: "Global reference",
+  pubmed: "Literature",
+  recoder: "Query normalisation",
+  mygene: "Query normalisation",
+};
 
 /**
  * Live provider status, read on the server at request time.
@@ -41,23 +46,28 @@ export async function ProviderStatusTable() {
   return (
     <Card>
       <p className="text-sm text-muted">
-        API version {health.version}. Status is read live from{" "}
-        <code className="font-mono text-xs">/api/health</code>.
+        Reachability is probed live from{" "}
+        <code className="font-mono text-xs">/api/health</code> each time this
+        page loads. A source that is down is reported as unavailable in every
+        result, never as &ldquo;variant absent&rdquo;.
       </p>
+      {health.warning && (
+        <p className="mt-2 text-sm text-warn">{health.warning}</p>
+      )}
       <ul className="mt-4 space-y-3">
-        {health.providers.map((p) => (
+        {health.checks.map((c) => (
           <li
-            key={p.provider_id}
+            key={c.key}
             className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-3 last:border-0 last:pb-0"
           >
             <span className="max-w-lg">
-              <span className="font-medium">{p.label}</span>
+              <span className="font-medium">{c.source}</span>
               <span className="block text-xs text-muted">
-                {KIND_LABEL[p.kind]} · {p.detail}
+                {KIND_LABEL[c.key] ?? "Source"}
               </span>
             </span>
-            <Badge tone={p.configured ? "neutral" : "warn"}>
-              {p.configured ? "configured" : "not configured"}
+            <Badge tone={c.up ? "neutral" : "warn"}>
+              {c.up ? "reachable" : "unavailable"}
             </Badge>
           </li>
         ))}
