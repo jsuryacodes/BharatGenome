@@ -436,13 +436,20 @@ const COVERAGE_SCOPE: Record<PopulationCoverage["scope"], string> = {
   continental: "Continental group",
 };
 
-/** The populations behind one side of the comparison, as a table. */
+/**
+ * The populations behind one side of the comparison, as a table.
+ *
+ * `pops` is optional because the export runs against whatever the API actually
+ * returned: a deployed backend one version behind the frontend sends a
+ * `coverage` without these arrays, and losing the whole PDF over one missing
+ * section is a worse failure than printing that section as empty.
+ */
 function coverageLines(
   heading: string,
-  pops: PopulationCoverage[],
+  pops: PopulationCoverage[] | undefined,
   fallback: string,
 ): Line[] {
-  if (pops.length === 0) return [t("h3", heading), t("muted", fallback), gap];
+  if (!pops?.length) return [t("h3", heading), t("muted", fallback), gap];
   const w = [36, 22, 11, 20];
   return [
     t("h3", heading),
