@@ -1,0 +1,28 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+# The root .gitignore uses `.env*`, which swallows the template along with the
+# real file. The template carries every configuration option this service has,
+# so it has to ship; only the filled-in `.env` must not.
+!.env.example
+cache/*.json
+data/*.vcf
+data/*.vcf.gz
+results/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Genomic callsets are data, not code. "CSIR data.vcf" is ~91 MB, which GitHub
+# warns about above 50 MB and refuses above 100 MB, and it does not belong in
+# git history regardless of size. Place it at backend/CSIR data.vcf (or point
+# TS_CSIR_VCF_PATH elsewhere); without it app/sources/csir.py reports
+# `unavailable`, which is never read as a variant being absent.
+CSIR data.vcf
+*.vcf
+*.vcf.gz
+!tests/**/*.vcf
+
+# Built once from the VCF on first use, then reused.
+csir_alu_index.json

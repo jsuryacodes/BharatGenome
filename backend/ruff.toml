@@ -1,5 +1,8 @@
 line-length = 90
 target-version = "py312"
+# Demo notebooks put imports after a sys.path setup cell, and
+# demo_executed.ipynb is a saved run whose code must match its outputs.
+extend-exclude = ["notebooks"]
 
 [lint]
 select = ["E", "F", "I", "UP", "B"]
