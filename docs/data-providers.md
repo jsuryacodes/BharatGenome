@@ -103,7 +103,7 @@ block, and the methodology page all pick the provider up from the registry.
 
 | Scope | Intended sources |
 | --- | --- |
-| Indian | CSIR IndiGen-derived aggregate allele frequencies |
+| Indian | GenomeIndia / IndiGen-derived aggregate allele frequencies |
 | Global | gnomAD or an equivalent broad reference aggregation |
 
 These are integration *targets*, not shipped integrations. Whoever connects one

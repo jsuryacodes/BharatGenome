@@ -205,7 +205,7 @@ def _html(res: dict[str, Any]) -> str:
       </div>"""]
 
     bars = [
-        ("India-sampled", "CSIR IndiGen", fc.get("india_sampled_maf"),
+        ("India-sampled", "GenomeIndia / IndiGen", fc.get("india_sampled_maf"),
          "#1a7f5a"),
         ("Diaspora proxy", "1000G / gnomAD SAS", fc.get("diaspora_proxy_maf"),
          "#c98a2b"),

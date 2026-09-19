@@ -124,34 +124,10 @@ class AlleleProfile(BaseModel):
     rows: list[PopulationFrequency]
 
 
-class PopulationCoverage(BaseModel):
-    """One named population on one side of the comparison, and its state.
-
-    The population-context panel used to show three yes/no cells, which said
-    that evidence existed without ever saying *for whom*. These rows are what
-    the panel needs in order to name the Indian cohorts and the global regions
-    that actually answered, and the ones that did not.
-    """
-    label: str
-    source: str
-    scope: Literal["indian", "diaspora", "global", "continental"]
-    #: Sampled inside India, as opposed to a South Asian diaspora cohort.
-    sampled_in_india: bool = False
-    frequency: float | None = None
-    sample_size: int | None = None
-    status: ProviderStatus = "ok"
-    note: str | None = None
-
-
 class CoverageComparison(BaseModel):
     indian_data_available: bool
     global_data_available: bool
     comparable: bool
-    #: India-sampled cohorts behind the Indian column.
-    indian_populations: list[PopulationCoverage] = Field(default_factory=list)
-    #: Global and continental groups behind the reference column, diaspora
-    #: South Asian cohorts among them and labelled as such.
-    global_populations: list[PopulationCoverage] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
 
@@ -239,7 +215,7 @@ _STATUS: dict[str, ProviderStatus] = {
     "n/a": "unsupported_query",
 }
 
-_INDIA_KEYS = ("indigen", "csir_alu", "indigen_vcf")
+_INDIA_KEYS = ("genomeindia", "indigen", "csir_alu", "indigen_vcf")
 _GLOBAL_KEYS = ("1000genomes", "gnomad")
 
 #: 1000 Genomes super-population codes, which Ensembl reports without a name.
@@ -417,30 +393,11 @@ def _protein_change(aa_change: Any) -> str | None:
     return None
 
 
-def _european_frequency(v: dict[str, Any]) -> tuple[float | None, bool]:
-    """The European figure for one scanned variant, and whether it is live.
-
-    The live 1000 Genomes EUR frequency wins where the row was cross-referenced
-    through the Ensembl variation endpoint; otherwise the annotation carried
-    inside the IndiGen record stands. The caller is told which it got, because
-    a reader weighs the two differently.
-    """
-    live = v.get("af_1000g_eur")
-    if live is not None:
-        return float(live), True
-    annotated = v.get("af_european_annotated")
-    return (float(annotated) if annotated is not None else None), False
-
-
 def _row_note(v: dict[str, Any]) -> str | None:
     parts = [str(v.get("consequence") or v.get("region") or "").strip()]
     parts.append(_protein_change(v.get("aa_change")) or "")
     if v.get("clinvar"):
         parts.append(f"ClinVar: {v['clinvar']}")
-    if v.get("af_1000g_eur") is not None:
-        sas = v.get("af_1000g_sas")
-        parts.append("1000G EUR live"
-                     + (f", SAS diaspora {sas:.1%}" if sas is not None else ""))
     if v.get("diaspora_check"):
         parts.append(f"check: {v['diaspora_check']}")
     linked = v.get("linked_variants") or []
@@ -582,136 +539,20 @@ def _allele_profile(variant: str, alt: str | None, basis: str,
     return AlleleProfile(variant=variant, allele=alt, basis=basis, rows=rows)
 
 
-#: IndiGen's 1,029 genomes give an allele number of about 2,058 at a
-#: well-covered site. Requiring more than the only India-sampled cohort can
-#: supply would cap every result at "moderate" for a reason that has nothing to
-#: do with the query, so the bar is set where a site is genuinely well called:
-#: three quarters of the cohort's chromosomes.
-GOOD_INDIA_ALLELE_NUMBER = 1500
-#: Below this the frequency rests on a few hundred chromosomes.
-WEAK_INDIA_ALLELE_NUMBER = 400
-
-#: Ranked, comparable variants a gene scan needs before its ranking is read as
-#: a property of the gene rather than of a handful of records.
-GENE_RANKED_FOR_CONFIDENCE = 25
-#: Ranked rows carrying a live 1000 Genomes frequency, not just the annotation.
-GENE_LIVE_XREF_FOR_CONFIDENCE = 5
-
-
-def _gene_confidence(scan: dict[str, Any],
-                     coverage: dict[str, Any]) -> Literal["unknown", "low",
-                                                          "moderate", "high"]:
-    """How far a gene's per-variant ranking can be trusted.
-
-    A gene used to be pinned at "low" unconditionally, on the grounds that its
-    European column was a static annotation rather than live cohort data. That
-    is no longer what happens: the ranked rows are cross-referenced against
-    1000 Genomes through the Ensembl REST API, so the confidence can be read
-    off what the run actually achieved -- how many of the gene's variants could
-    be compared at all, and how many of the rows on screen carry a live figure.
-    """
-    if not coverage.get("india_queried") or not scan:
-        return "unknown"
-    ranked = int(scan.get("n_ranked") or 0)
-    if not ranked:
-        return "unknown"
-    live = int((scan.get("live_cross_reference") or {}).get("n_cross_referenced") or 0)
-    global_ok = bool(coverage.get("global_sources_ok"))
-
-    if (global_ok and ranked >= GENE_RANKED_FOR_CONFIDENCE
-            and live >= GENE_LIVE_XREF_FOR_CONFIDENCE):
-        return "high"
-    if global_ok and (live or ranked >= GENE_RANKED_FOR_CONFIDENCE):
-        return "moderate"
-    return "low"
-
-
 def _confidence(assessment: dict[str, Any], coverage: dict[str, Any],
-                is_gene: bool, scan: dict[str, Any] | None = None
-                ) -> Literal["unknown", "low", "moderate", "high"]:
-    if is_gene:
-        return _gene_confidence(scan or {}, coverage)
+                is_gene: bool) -> Literal["unknown", "low", "moderate", "high"]:
     label = assessment.get("label")
     if label == "INSUFFICIENT_DATA":
         return "unknown"
-    if label in ("PROXY_ONLY", "ABSENT_FROM_INDIAN_PANELS"):
-        # One side of the comparison is missing outright.
+    if is_gene or label in ("PROXY_ONLY", "ABSENT_FROM_INDIAN_PANELS"):
+        # A catalogue scan against annotated frequencies, or one side missing.
         return "low"
     fc = assessment.get("frequencies_compared") or {}
-    india_an = fc.get("india_allele_number") or 0
-    has_reference = (fc.get("european_ancestry_maf") is not None
-                     or fc.get("global_maf") is not None)
-    if not has_reference or india_an < WEAK_INDIA_ALLELE_NUMBER:
-        return "low"
     if (not coverage.get("india_sources_failed")
             and not assessment.get("allele_direction_ambiguous")
-            and india_an >= GOOD_INDIA_ALLELE_NUMBER
-            and fc.get("european_ancestry_maf") is not None):
+            and (fc.get("india_allele_number") or 0) >= 2000):
         return "high"
     return "moderate"
-
-
-#: AlleleProfile group -> the scope the population-context panel files it under.
-_PROFILE_SCOPE: dict[str, Literal["indian", "diaspora", "global", "continental"]] = {
-    "india": "indian", "diaspora": "diaspora",
-    "global": "global", "continental": "continental",
-}
-
-
-def _coverage_populations(
-    profile: AlleleProfile | None,
-    indian: list[PopulationEvidence],
-    global_: list[PopulationEvidence],
-) -> tuple[list[PopulationCoverage], list[PopulationCoverage]]:
-    """The named populations behind each side of the comparison.
-
-    An allele profile is the better source when there is one: its rows are the
-    same allele measured in every population that reported it, so they name the
-    Indian cohorts and the global regions and carry a frequency for each. A
-    gene without a lead variant has no such profile, and then the provider
-    evidence is used instead -- it still names who answered, which is the part
-    the panel exists to show.
-    """
-    if profile is not None:
-        india_rows = [
-            PopulationCoverage(
-                label=r.population, source=r.source,
-                scope=_PROFILE_SCOPE[r.group],
-                sampled_in_india=r.group == "india",
-                frequency=r.frequency,
-                sample_size=(r.allele_number // 2) if r.allele_number else None,
-                status=r.status, note=r.note)
-            for r in profile.rows if r.group == "india"
-        ]
-        other_rows = [
-            PopulationCoverage(
-                label=r.population, source=r.source,
-                scope=_PROFILE_SCOPE[r.group], sampled_in_india=False,
-                frequency=r.frequency,
-                sample_size=(r.allele_number // 2) if r.allele_number else None,
-                status=r.status, note=r.note)
-            for r in profile.rows if r.group != "india"
-        ]
-        if india_rows or other_rows:
-            return india_rows, other_rows
-
-    def from_evidence(rows: list[PopulationEvidence],
-                      indian_side: bool) -> list[PopulationCoverage]:
-        out: list[PopulationCoverage] = []
-        for ev in rows:
-            best = max((f.frequency for f in ev.frequencies
-                        if f.frequency is not None), default=None)
-            scope: Literal["indian", "diaspora", "global", "continental"] = (
-                "indian" if ev.population_scope == "indian"
-                else "diaspora" if ev.population_scope == "other" else "global")
-            out.append(PopulationCoverage(
-                label=ev.population_label, source=ev.provider_label,
-                scope=scope, sampled_in_india=indian_side and scope == "indian",
-                frequency=best, sample_size=ev.sample_size,
-                status=ev.status, note=ev.message))
-        return out
-
-    return from_evidence(indian, True), from_evidence(global_, False)
 
 
 def _literature(lit: dict[str, Any] | None, query: str) -> LiteratureResult:
@@ -773,7 +614,7 @@ def build(request: AnalyzeRequest, result: dict[str, Any]) -> AnalyzeResponse:
             consequence=_row_note({**lead, "clinvar": None}),
             clinvar=lead.get("clinvar"),
             india_frequency=lead.get("af_india"),
-            european_frequency=_european_frequency(lead)[0],
+            european_frequency=lead.get("af_european_annotated"),
             reason=("Largest India-vs-Europe allele-frequency gap among the "
                     + ("variants with a ClinVar, coding or UTR annotation, of the "
                        if scan and scan.get("lead_basis") == "annotated" else "")
@@ -866,67 +707,30 @@ def build(request: AnalyzeRequest, result: dict[str, Any]) -> AnalyzeResponse:
     indian.sort(key=lambda e: e.status != "ok")
     global_.sort(key=_global_priority)
 
-    # --- allele profile: one allele, every population that reported it.
-    # Built before the comparison because the population-context panel is
-    # exactly this table, read as "who is behind each column".
-    profile: AlleleProfile | None = None
-    if is_gene and lead:
-        alt = str(lead.get("alt") or "")
-        profile = _allele_profile(
-            _variant_name(lead), alt,
-            (f"The {alt} allele of {_variant_name(lead)}, the lead variant of "
-             f"{identity.gene_symbol or 'this gene'}. The Indian figure is "
-             f"IndiGen's own count; the others were fetched live for this variant."),
-            [_india_row("indigen", sources.get("indigen"), alt, own={
-                "af": lead.get("af_india"), "ac": lead.get("ac_india"),
-                "an": lead.get("an_india")})],
-            lead_sources)
-    elif not is_gene and nq.get("alt"):
-        alt = str(nq["alt"])
-        name = identity.rsid or identity.resolved_query
-        if identity.reference_allele:
-            name += f" {identity.reference_allele}>{alt}"
-        profile = _allele_profile(
-            name, alt,
-            f"How common the {alt} allele is in each population that reported it.",
-            [_india_row(k, sources.get(k), alt) for k in _INDIA_KEYS
-             if k in sources and k != "csir_alu"],
-            sources)
-
     # --- comparison
     cov_notes = [str(coverage["verdict"])] if coverage.get("verdict") else []
     reference_label = "Global"
     if is_gene and scan:
         rows = _gene_rows(scan)
-        # Both columns are the same ALT allele, so no folding is needed. Where
-        # the row was cross-referenced against 1000 Genomes the live European
-        # figure is used and the ratio recomputed from it; otherwise the
-        # annotation carried inside the IndiGen record stands, with the scan's
-        # own fold change. That one is left empty where the European frequency
-        # is too small to divide by: a 1,500x ratio off a near-zero denominator
+        # Both columns are the same ALT allele (the European figure is the
+        # annotation inside that IndiGen record), so no folding is needed. The
+        # scan's own fold change is left empty where the European frequency is
+        # too small to divide by: a 1,500x ratio off a near-zero denominator
         # would say more about noise than about India.
         deltas = []
         for v in rows:
-            eur, is_live = _european_frequency(v)
-            if is_live:
-                d = _delta(_variant_name(v), v.get("af_india"), eur)
-            else:
-                d = _delta(_variant_name(v), v.get("af_india"), eur,
-                           v.get("fold_change_vs_european"), use_given_fold=True)
+            d = _delta(_variant_name(v), v.get("af_india"),
+                       v.get("af_european_annotated"),
+                       v.get("fold_change_vs_european"), use_given_fold=True)
             d.note = _row_note(v)
             deltas.append(d)
         reference_label = "European"
-        n_live = int((scan.get("live_cross_reference") or {})
-                     .get("n_cross_referenced") or 0)
         cov_notes.append(
-            "For a gene, each row is one variant's ALT allele. The European "
-            "column is the live 1000 Genomes EUR frequency wherever the row "
-            "carries one — Ensembl lists the gene's variants via /overlap/id "
-            "and the ranked ones are fetched from the variation endpoint — and "
-            "otherwise the European-ancestry frequency annotated inside that "
-            f"IndiGen record. {n_live} of the ranked rows were cross-referenced "
-            "live in this run. Rows are sorted by the absolute difference, "
-            "largest first.")
+            "For a gene, each row is one variant's ALT allele. The European column "
+            "is the European-ancestry frequency (gnomAD / 1000 Genomes) annotated "
+            "inside that IndiGen record, not a value fetched live; the lead "
+            "variant is cross-referenced live above. Rows are sorted by the "
+            "absolute difference, largest first.")
         summary = (f"{scan.get('n_variants_in_catalogue', 0):,} catalogued variants "
                    f"scanned; {scan.get('n_comparable_to_european', 0):,} could be "
                    f"compared with European-ancestry data and "
@@ -936,14 +740,11 @@ def build(request: AnalyzeRequest, result: dict[str, Any]) -> AnalyzeResponse:
             annotated = scan.get("lead_basis") == "annotated"
             clin = f", ClinVar: {lead['clinvar']}" if lead.get("clinvar") else ""
             what = lead.get("consequence") or lead.get("region")
-            lead_eur, lead_live = _european_frequency(lead)
             summary = (f"Lead variant {_variant_name(lead)}"
                        + (f" ({what}{clin})" if annotated and what else "")
                        + f": {_pct(lead.get('af_india'))} in IndiGen against "
-                       + f"{_pct(lead_eur)} in "
-                       + ("live 1000 Genomes EUR" if lead_live
-                          else "European-ancestry annotation")
-                       + ", the widest gap "
+                         f"{_pct(lead.get('af_european_annotated'))} in "
+                         f"European-ancestry data, the widest gap "
                        + ("among annotated variants " if annotated else "")
                        + f"in {identity.gene_symbol or 'this gene'}. " + summary)
         summary += (" No single transferability score is given for a gene: "
@@ -967,18 +768,10 @@ def build(request: AnalyzeRequest, result: dict[str, Any]) -> AnalyzeResponse:
                          f"{': ' + str(src['reason']) if src.get('reason') else ''}. "
                          f"Treated as unknown, never as absence.")
 
-    india_pops, global_pops = _coverage_populations(profile, indian, global_)
-
     comparable = any(d.indian_frequency is not None and d.global_frequency is not None
                      for d in deltas)
-    # A side is available when a source answered for it, or when a population
-    # row on that side carries a frequency. The second half matters for a gene:
-    # the lead variant's live 1000 Genomes rows are real global evidence even
-    # in a run where a provider-level probe came back empty.
-    india_ok = (bool(coverage.get("india_sources_ok"))
-                or any(p.frequency is not None for p in india_pops))
-    global_ok = (bool(coverage.get("global_sources_ok")) or (is_gene and comparable)
-                 or any(p.frequency is not None for p in global_pops))
+    india_ok = bool(coverage.get("india_sources_ok"))
+    global_ok = bool(coverage.get("global_sources_ok")) or (is_gene and comparable)
     rationale = [str(e) for e in assessment.get("evidence") or []]
     for extra in (assessment.get("cohort_basis"), assessment.get("gene_scan_note")):
         if extra:
@@ -992,12 +785,9 @@ def build(request: AnalyzeRequest, result: dict[str, Any]) -> AnalyzeResponse:
         coverage=CoverageComparison(indian_data_available=india_ok,
                                     global_data_available=global_ok,
                                     comparable=india_ok and global_ok and comparable,
-                                    indian_populations=india_pops,
-                                    global_populations=global_pops,
                                     notes=cov_notes),
         evidence_assessment=EvidenceAssessment(
-            confidence=_confidence(assessment, coverage, is_gene, scan),
-            rationale=rationale),
+            confidence=_confidence(assessment, coverage, is_gene), rationale=rationale),
     )
 
     # --- evidence items
@@ -1014,20 +804,17 @@ def build(request: AnalyzeRequest, result: dict[str, Any]) -> AnalyzeResponse:
             fold = v.get("fold_change_vs_european")
             stated.add(_variant_name(v))
             note = _row_note({**v, "linked_variants": None})
-            eur, from_1kg = _european_frequency(v)
             evidence.append(EvidenceItem(
                 kind="observation",
                 statement=(f"{_variant_name(v)} ({note or 'protein-altering'}) "
                            f"is at {_pct(v.get('af_india'))} in IndiGen vs "
-                           f"{_pct(eur)} in "
-                           + ("live 1000 Genomes EUR data" if from_1kg
-                              else "European-ancestry annotation")
+                           f"{_pct(v.get('af_european_annotated'))} in "
+                           f"European-ancestry data"
                            + (f", {fold}x." if fold else ".")),
-                derived_from=(["indigen", "1000genomes"] if from_1kg
-                              else ["indigen"])))
+                derived_from=["indigen"]))
         for v in [v for v in scan.get("india_enriched") or []
                   if _variant_name(v) not in stated][:2]:
-            eur = _european_frequency(v)[0]
+            eur = v.get("af_european_annotated")
             evidence.append(EvidenceItem(
                 kind="observation",
                 statement=(f"{_variant_name(v)} is India-enriched: "
@@ -1053,6 +840,14 @@ def build(request: AnalyzeRequest, result: dict[str, Any]) -> AnalyzeResponse:
         if src.get("status") == "ok" and src.get("caveat"):
             evidence.append(EvidenceItem(kind="caveat", statement=str(src["caveat"]),
                                          derived_from=[key]))
+    if "genomeindia" in (coverage.get("sources_failed") or []):
+        evidence.append(EvidenceItem(
+            kind="research_direction",
+            statement=("Re-run this query once GenomeIndia (GI-DB) is reachable: "
+                       f"it adds {COHORTS['genomeindia']['n_genomes']:,} "
+                       "India-sampled genomes to the comparison."),
+            derived_from=["genomeindia"]))
+
     # --- provenance
     accessed = str(result.get("timestamp") or "") or None
     prov: list[ProvenanceSource] = []
@@ -1091,6 +886,32 @@ def build(request: AnalyzeRequest, result: dict[str, Any]) -> AnalyzeResponse:
         limitations.append(Limitation(code="method", message=str(assessment["method"])))
     limitations.append(Limitation(code="assembly",
                                   message=str(result.get("assembly") or "GRCh38")))
+
+    # --- allele profile: one allele, every population that reported it
+    profile: AlleleProfile | None = None
+    if is_gene and lead:
+        alt = str(lead.get("alt") or "")
+        profile = _allele_profile(
+            _variant_name(lead), alt,
+            (f"The {alt} allele of {_variant_name(lead)}, the lead variant of "
+             f"{identity.gene_symbol or 'this gene'}. The Indian figure is "
+             f"IndiGen's own count; the others were fetched live for this variant."),
+            [_india_row("indigen", sources.get("indigen"), alt, own={
+                "af": lead.get("af_india"), "ac": lead.get("ac_india"),
+                "an": lead.get("an_india")}),
+             _india_row("genomeindia", sources.get("genomeindia"), alt)],
+            lead_sources)
+    elif not is_gene and nq.get("alt"):
+        alt = str(nq["alt"])
+        name = identity.rsid or identity.resolved_query
+        if identity.reference_allele:
+            name += f" {identity.reference_allele}>{alt}"
+        profile = _allele_profile(
+            name, alt,
+            f"How common the {alt} allele is in each population that reported it.",
+            [_india_row(k, sources.get(k), alt) for k in _INDIA_KEYS
+             if k in sources and k != "csir_alu"],
+            sources)
 
     return AnalyzeResponse(
         query=request,

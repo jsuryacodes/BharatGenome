@@ -15,7 +15,6 @@ import type {
   AlleleProfile,
   AnalyzeResponse,
   GenomicIdentity,
-  PopulationCoverage,
   PopulationEvidence,
   PopulationFrequency,
 } from "@/lib/types";
@@ -429,46 +428,6 @@ function profileLines(profile: AlleleProfile | null): Line[] {
   ];
 }
 
-const COVERAGE_SCOPE: Record<PopulationCoverage["scope"], string> = {
-  indian: "Sampled in India",
-  diaspora: "South Asian diaspora",
-  global: "Cohort-wide",
-  continental: "Continental group",
-};
-
-/**
- * The populations behind one side of the comparison, as a table.
- *
- * `pops` is optional because the export runs against whatever the API actually
- * returned: a deployed backend one version behind the frontend sends a
- * `coverage` without these arrays, and losing the whole PDF over one missing
- * section is a worse failure than printing that section as empty.
- */
-function coverageLines(
-  heading: string,
-  pops: PopulationCoverage[] | undefined,
-  fallback: string,
-): Line[] {
-  if (!pops?.length) return [t("h3", heading), t("muted", fallback), gap];
-  const w = [36, 22, 11, 20];
-  return [
-    t("h3", heading),
-    row(["POPULATION", "SCOPE", "FREQUENCY", "SOURCE"], w, true),
-    ...pops.map((p) =>
-      row(
-        [
-          p.label,
-          COVERAGE_SCOPE[p.scope],
-          p.status === "ok" && p.frequency !== null ? pct(p.frequency) : "n/a",
-          p.source,
-        ],
-        w,
-      ),
-    ),
-    gap,
-  ];
-}
-
 /** The filled report. Mirrors the seven on-screen blocks, in the same order. */
 function resultLines(result: AnalyzeResponse): Line[] {
   const { identity, comparison, literature, provenance, limitations } = result;
@@ -501,16 +460,6 @@ function resultLines(result: AnalyzeResponse): Line[] {
     field("Global evidence", comparison.coverage.global_data_available ? "Available" : "Missing"),
     field("Comparable", comparison.coverage.comparable ? "Yes - both sides present" : "No"),
     gap,
-    ...coverageLines(
-      "India-sampled cohorts",
-      comparison.coverage.indian_populations,
-      "No India-sampled cohort reported this allele.",
-    ),
-    ...coverageLines(
-      "Global and diaspora populations",
-      comparison.coverage.global_populations,
-      "No global population reported this allele.",
-    ),
     t(
       "body",
       "A frequency only describes the population it was measured in. Indian population " +

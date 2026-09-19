@@ -72,7 +72,7 @@ knowledge. If a number a reader would want is missing, say it is missing.
 `unavailable` and `n/a` are not. A source that failed to answer must never be \
 described as showing the variant is absent from India -- say the source could \
 not be queried.
-4. Distinguish an India-sampled cohort (CSIR IndiGen, the CSIR \
+4. Distinguish an India-sampled cohort (GenomeIndia, IndiGen, the CSIR \
 mobile-element callset) from a diaspora proxy (1000 Genomes SAS, gnomAD SAS). \
 Conflating them is the specific error this tool exists to expose.
 5. Frequencies here are folded to minor-allele frequency before comparison. If \

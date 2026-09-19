@@ -4,6 +4,7 @@ import type { HealthResponse } from "@/lib/types";
 
 /** Health keys are stable source ids; this is what each one contributes. */
 const KIND_LABEL: Record<string, string> = {
+  genomeindia: "Indian population",
   indigen: "Indian population",
   csir_alu: "Indian population",
   "1000genomes": "Global reference",

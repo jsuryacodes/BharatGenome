@@ -12,7 +12,7 @@ means three things the lookup response alone does not give:
     labelled as such, with the model named. A reader can discard the prose and
     still have the whole result.
   * **Its own limitations.** Stated in the report, not in documentation nobody
-    opens -- and derived from what actually happened in *this* run, so "IndiGen
+    opens -- and derived from what actually happened in *this* run, so "GI-DB
     was unreachable" appears only when it was.
 
 The narrative sections are generated concurrently: they are independent, each
@@ -52,8 +52,8 @@ def _sources_table(result: dict[str, Any]) -> list[dict[str, Any]]:
     """One row per database, with what it is and what it said this time."""
     key_to_cohort = {
         "1000genomes": "1000genomes", "gnomad": "gnomad",
-        "indigen": "indigen", "indigen_vcf": "indigen",
-        "csir_alu": "csir_alu",
+        "genomeindia": "genomeindia", "indigen": "indigen",
+        "indigen_vcf": "indigen", "csir_alu": "csir_alu",
     }
     rows = []
     for name, src in (result.get("sources") or {}).items():
@@ -221,12 +221,12 @@ def build(query: str, *, max_papers: int = 8, narrative: bool = True,
                 "every rewrite is recorded under query.normalised.notes."
             ),
             "cross_reference": (
-                "India-sampled resources (the CSIR IndiGen browser API and "
+                "India-sampled resources (GenomeIndia GI-DB, CSIR IndiGen, and "
                 "the CSIR IndiGen mobile-element callset) are queried alongside "
-                "global reference panels (1000 Genomes via the Ensembl REST "
-                "API, with gnomAD v4 as a secondary cross-reference). Each "
-                "source returns one of four states -- ok, absent, unavailable, "
-                "n/a -- and only ok and absent are treated as evidence."
+                "global reference panels (1000 Genomes via Ensembl, gnomAD v4). "
+                "Each source returns one of four states -- ok, absent, "
+                "unavailable, n/a -- and only ok and absent are treated as "
+                "evidence."
             ),
             "assessment": assessment.get("method"),
             "literature": (

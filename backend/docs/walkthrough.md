@@ -55,14 +55,14 @@ Interactive API docs: <http://127.0.0.1:8000/docs>
 curl -s "http://127.0.0.1:8000/api/health" | python -m json.tool
 ```
 
-Seven probes. Expect `1000genomes`, `gnomad`, `indigen`, `csir_alu`,
-`recoder`, `mygene` and `pubmed` up.
+Eight probes. Expect `1000genomes`, `gnomad`, `indigen`, `csir_alu`, `recoder`,
+`mygene` and `pubmed` up.
 
-**If one of them is down, watch what the service does with it.** A PHP-backed
-source can answer HTTP 200 with a fatal error in the body; the service detects
-that and reports `unavailable`, which is *not* evidence that a variant is
-absent from India. That distinction is the point of the whole four-state
-contract, and it is worth seeing it work rather than hearing about it.
+**`genomeindia` is very likely down.** GI-DB's own MongoDB has been refusing
+connections; the API answers HTTP 200 with a PHP fatal error in the body. The
+service detects that and reports `unavailable`, which is *not* evidence that a
+variant is absent from India. That distinction is the point of the whole
+four-state contract, and it is worth seeing it work rather than hearing about it.
 
 The first call takes ~35 s because the CSIR VCF index is built on first use.
 Every call after that is instant — the index is cached to `cache/`.

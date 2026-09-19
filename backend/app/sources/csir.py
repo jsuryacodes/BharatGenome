@@ -57,7 +57,7 @@ _COHORT = COHORTS["csir_alu"]
 
 #: Bumped whenever the parsed record shape changes, so a stale on-disk index
 #: from an older build is rebuilt instead of being read with the wrong fields.
-_INDEX_VERSION = 3
+_INDEX_VERSION = 2
 
 #: Caps the payload for a whole-gene window; the counts alongside it are exact.
 MAX_RECORDS_RETURNED = 500
@@ -165,7 +165,6 @@ def _build_index(path: str) -> dict[str, Any]:
         "version": _INDEX_VERSION,
         "source_file": os.path.basename(path),
         "source_mtime": os.path.getmtime(path),
-        "source_size": os.path.getsize(path),
         "n_samples": n_samples,
         "n_variants": n_lines,
         "built_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -188,17 +187,13 @@ def _load(path: str | None = None) -> dict[str, Any] | None:
         return None
 
     try:
-        mtime, size = os.path.getmtime(path), os.path.getsize(path)
+        mtime = os.path.getmtime(path)
         if CSIR_INDEX_PATH.exists():
             cached = json.loads(CSIR_INDEX_PATH.read_text(encoding="utf-8"))
             # A re-downloaded or replaced VCF must not be served from an index
-            # built against the old one. The size is checked alongside the
-            # mtime because a file rewritten inside one filesystem timestamp
-            # tick keeps its mtime, and the stale index then answers for a file
-            # that is no longer there.
+            # built against the old one.
             if (cached.get("version") == _INDEX_VERSION
-                    and cached.get("source_mtime") == mtime
-                    and cached.get("source_size") == size):
+                    and cached.get("source_mtime") == mtime):
                 _index = cached
                 return _index
 

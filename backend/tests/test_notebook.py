@@ -16,8 +16,8 @@ BASE = {
     "safety": "RESEARCH AID ONLY.", "elapsed_seconds": 1.2,
     "sources": {
         "indigen": {"source": "IndiGen", "status": "ok", "reason": None},
-        "indigen_vcf": {"source": "IndiGenomes local VCF",
-                        "status": "unavailable", "reason": "not configured"},
+        "genomeindia": {"source": "GI-DB", "status": "unavailable",
+                        "reason": "database down"},
     },
     "frequencies": [
         {"source": "IndiGen", "population": "IND", "label": "IndiGen",
@@ -29,9 +29,9 @@ BASE = {
     ],
     "coverage": {"verdict": "COMPARABLE", "india_queried": True,
                  "india_sources_ok": ["indigen"], "india_sources_absent": [],
-                 "india_sources_failed": ["indigen_vcf"],
+                 "india_sources_failed": ["genomeindia"],
                  "global_sources_ok": ["1000genomes"], "global_sources_absent": [],
-                 "sources_failed": ["indigen_vcf"], "sources_not_applicable": [],
+                 "sources_failed": ["genomeindia"], "sources_not_applicable": [],
                  "status_detail": {}, "failure_notice": None},
     "assessment": {
         "query": "rs1799853", "query_type": "rsid",
@@ -64,7 +64,7 @@ def test_report_prints_without_raising(monkeypatch, capsys):
     assert "POORLY_TRANSFERABLE" in printed
     assert "the diaspora proxy is off by 56%" in printed
     # the honesty line must survive into the notebook output
-    assert "NOT evidence" in printed and "indigen_vcf" in printed
+    assert "NOT evidence" in printed and "genomeindia" in printed
 
 
 def test_report_is_ascii_safe_for_the_windows_console(monkeypatch, capsys):
@@ -117,7 +117,7 @@ def test_gene_table_returns_the_scan(monkeypatch):
 def test_html_renderer_escapes_and_includes_the_failure_notice():
     html = notebook._html(BASE)
     assert "POORLY TRANSFERABLE" in html
-    assert "Not evidence:" in html and "indigen_vcf" in html
+    assert "Not evidence:" in html and "genomeindia" in html
     assert "off by 56%" in html
 
 

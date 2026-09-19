@@ -23,8 +23,8 @@ def freq(pop, af, *, scope="global", india=False, source="test", an=None):
 
 def test_unavailable_india_source_is_not_absence():
     sources = {
+        "genomeindia": unavailable("GI-DB", "database down"),
         "indigen": unavailable("IndiGen", "unreachable"),
-        "indigen_vcf": unavailable("IndiGenomes local VCF", "not configured"),
         "1000genomes": ok("1000G", frequencies=[freq("EUR", 0.12)]),
     }
     cov = coverage_mod.summarise(sources)
@@ -56,7 +56,7 @@ def test_genuine_absence_is_reported_as_a_gap():
 def test_partial_failure_is_flagged_in_the_evidence():
     sources = {
         "indigen": absent("IndiGen", "not in catalogue"),
-        "indigen_vcf": unavailable("IndiGenomes local VCF", "unreadable"),
+        "genomeindia": unavailable("GI-DB", "database down"),
         "1000genomes": ok("1000G", frequencies=[freq("EUR", 0.12)]),
     }
     cov = coverage_mod.summarise(sources)
@@ -131,31 +131,14 @@ def test_maf_folding_removes_a_false_divergence():
     assert res["label"] == "WELL_REPRESENTED"
 
 
-def test_an_unlabelled_frequency_near_half_raises_the_ambiguity_flag():
-    """Folding to MAF loses the allele direction only where the source never
-    stated it. A row near 0.5 with no allele is exactly that case."""
+def test_near_half_frequencies_raise_the_ambiguity_flag():
     freqs = [
         freq("IND", 0.48, scope="india", india=True, an=2050),
         freq("EUR", 0.45),
     ]
-    for f in freqs:
-        f.allele = None
     cov = coverage_mod.summarise({"indigen": ok("IndiGen", frequencies=freqs)})
     res = transferability.assess(freqs, cov, query="rsW", query_type="rsid")
     assert res["allele_direction_ambiguous"] is True
-
-
-def test_a_labelled_frequency_near_half_does_not_raise_it():
-    """Every source still read here names the allele behind each frequency, so
-    a common variant must not be flagged as unreadable just for being common."""
-    freqs = [
-        freq("IND", 0.48, scope="india", india=True, an=2050),
-        freq("EUR", 0.45),
-    ]
-    assert all(f.allele for f in freqs)
-    cov = coverage_mod.summarise({"indigen": ok("IndiGen", frequencies=freqs)})
-    res = transferability.assess(freqs, cov, query="rsW", query_type="rsid")
-    assert res["allele_direction_ambiguous"] is False
 
 
 def test_small_cohort_lowers_the_score():
@@ -290,28 +273,31 @@ def test_cohort_basis_names_the_cohort_actually_used():
     cov = coverage_mod.summarise({
         "indigen": ok("IndiGen", frequencies=[
             freq("IND", 0.031, scope="india", india=True, an=2050)]),
+        "genomeindia": unavailable("GI-DB", "database down"),
     })
     basis = transferability.cohort_basis(cov)
-    # the reader is told the size of what the figure rests on, not just its name
     assert "IndiGen" in basis and "1,029" in basis
-    assert "could not be queried" not in basis
+    assert "GenomeIndia" in basis and "could not be queried" in basis
+    # the reader is told the size of what is missing, not just that it is missing
+    assert "10,797" in basis
 
 
-def test_cohort_basis_names_what_is_missing_and_how_large_it_was():
+def test_cohort_basis_when_everything_answered():
     cov = coverage_mod.summarise({
-        "indigen": unavailable("IndiGen", "unreachable"),
-        "indigen_vcf": ok("IndiGenomes local VCF", frequencies=[
+        "indigen": ok("IndiGen", frequencies=[
             freq("IND", 0.031, scope="india", india=True, an=2050)]),
+        "genomeindia": ok("GI-DB", frequencies=[
+            freq("IND", 0.028, scope="india", india=True, an=19536)]),
     })
     basis = transferability.cohort_basis(cov)
-    assert "could not be queried" in basis
-    assert "IndiGen" in basis
+    assert "could not be queried" not in basis
+    assert "IndiGen" in basis and "GenomeIndia" in basis
 
 
 def test_cohort_basis_when_nothing_answered():
     cov = coverage_mod.summarise({
         "indigen": unavailable("IndiGen", "unreachable"),
-        "indigen_vcf": unavailable("IndiGenomes local VCF", "not configured"),
+        "genomeindia": unavailable("GI-DB", "database down"),
     })
     assert "No India-sampled resource could be queried" in \
         transferability.cohort_basis(cov)
@@ -322,6 +308,7 @@ def test_cohort_basis_rides_along_on_every_assessment():
              freq("EUR", 0.1243)]
     cov = coverage_mod.summarise({
         "indigen": ok("IndiGen", frequencies=freqs),
+        "genomeindia": unavailable("GI-DB", "down"),
     })
     res = transferability.assess(freqs, cov, query="rs1", query_type="rsid")
     assert "IndiGen" in res["cohort_basis"]
