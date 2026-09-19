@@ -1,9 +1,9 @@
 """Tests for the source adapters, with the network stubbed out.
 
 The cases here are all real failures observed against the live services, not
-hypotheticals: a PHP-backed source answering HTTP 200 with a stack trace,
-gnomAD shedding load, Ensembl's batch endpoint skipping an unknown rsID, and a
-local VCF that turns out to be the wrong file.
+hypotheticals: GI-DB answering HTTP 200 with a PHP stack trace, GI-DB rejecting
+an rsID query type, gnomAD shedding load, and a local VCF that turns out to be
+the wrong file.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import json
 import pytest
 
 from app.core import http as http_mod
-from app.sources import ensembl, gnomad, indigen
+from app.sources import genomeindia, gnomad, indigen
 
 
 class FakeResponse:
@@ -32,94 +32,73 @@ def no_cache(monkeypatch):
     monkeypatch.setattr("app.core.cache.put", lambda *a, **k: None)
 
 
-# --- Ensembl (1000 Genomes) ---------------------------------------------------
+# --- GI-DB -------------------------------------------------------------------
 
-PHP_CRASH = (
+GIDB_PHP_CRASH = (
     '<br />\n<b>Fatal error</b>:  Uncaught MongoDB\\Driver\\Exception\\'
     'ConnectionTimeoutException: No suitable servers found '
     "(`serverSelectionTryOnce` set): [connection refused calling hello on "
     "'localhost:27017']. Topology type: Single in /var/www/html/..."
 )
 
-#: One /overlap/id record, trimmed to the fields the adapter keeps.
-OVERLAP_BODY = json.dumps([
-    {"id": "rs1799853", "seq_region_name": "10", "start": 94942290,
-     "end": 94942290, "alleles": ["C", "T"],
-     "consequence_type": "missense_variant", "clinical_significance": []},
-    {"id": "rs1057910", "seq_region_name": "10", "start": 94981296,
-     "end": 94981296, "alleles": ["A", "C"],
-     "consequence_type": "missense_variant", "clinical_significance": []},
-])
 
-
-def _pops(*rows):
-    return [{"population": f"1000GENOMES:phase_3:{code}", "allele": allele,
-             "frequency": af, "allele_count": ac}
-            for code, allele, af, ac in rows]
-
-
-def test_ensembl_gene_variations_lists_the_global_catalogue(monkeypatch):
-    """A gene has no allele-frequency endpoint, so /overlap/id is what
-    establishes that the global catalogue covers it at all."""
-    monkeypatch.setattr(ensembl, "request",
-                        lambda *a, **k: FakeResponse(OVERLAP_BODY))
-    res = ensembl.gene_variations("ENSG00000138109", "CYP2C9")
-    assert res.status == "ok"
-    assert res.data["n_variants_in_ensembl"] == 2
-    assert res.data["rsids"] == ["rs1799853", "rs1057910"]
-    assert res.data["ensembl_gene_id"] == "ENSG00000138109"
-
-
-def test_ensembl_gene_variations_empty_overlap_is_absence(monkeypatch):
-    monkeypatch.setattr(ensembl, "request", lambda *a, **k: FakeResponse("[]"))
-    res = ensembl.gene_variations("ENSG00000000000", "NOPE")
-    assert res.status == "absent"
-    assert res.is_evidence is True
-
-
-def test_ensembl_gene_variations_unreachable_is_unavailable(monkeypatch):
-    """An overlap call that did not answer must never read as "this gene has
-    no variants in the global catalogue"."""
-    monkeypatch.setattr(ensembl, "request", lambda *a, **k: None)
-    res = ensembl.gene_variations("ENSG00000138109", "CYP2C9")
+def test_gidb_php_crash_is_unavailable_not_absent(monkeypatch):
+    """The live server returns this with HTTP 200 and a JSON content type.
+    Trusting either would turn an outage into 'not present in India'."""
+    monkeypatch.setattr(genomeindia, "request",
+                        lambda *a, **k: FakeResponse(GIDB_PHP_CRASH))
+    res = genomeindia.by_location("chr10:94942290-94942390")
     assert res.status == "unavailable"
     assert res.is_evidence is False
+    assert "database is down" in res.reason
 
 
-def test_ensembl_gene_variations_rejects_a_crash_body(monkeypatch):
-    monkeypatch.setattr(ensembl, "request",
-                        lambda *a, **k: FakeResponse(PHP_CRASH))
-    assert ensembl.gene_variations("ENSG1", "X").status == "unavailable"
+def test_gidb_error_body_is_unavailable_not_absent(monkeypatch):
+    """GI-DB rejects type=rsid with a JSON error at HTTP 200. A shape-probing
+    client reads that as a successful empty result."""
+    body = json.dumps({"error": "Invalid type: rsid",
+                       "valid_types": ["gene", "location"]})
+    monkeypatch.setattr(genomeindia, "request",
+                        lambda *a, **k: FakeResponse(body))
+    res = genomeindia.by_gene("CYP2C9")
+    assert res.status == "unavailable"
+    assert "rejected the query" in res.reason
 
 
-def test_ensembl_batch_returns_frequencies_per_rsid(monkeypatch):
-    body = json.dumps({
-        "rs1799853": {"populations": _pops(("ALL", "T", 0.0479, 240),
-                                           ("EUR", "T", 0.1243, 125),
-                                           ("SAS", "T", 0.0348, 17))},
-        "rs1057910": {"populations": _pops(("ALL", "C", 0.0485, 243))},
-    })
-    monkeypatch.setattr(ensembl, "request", lambda *a, **k: FakeResponse(body))
-    out = ensembl.variants(["rs1799853", "rs1057910"])
-    assert set(out) == {"rs1799853", "rs1057910"}
-    eur = [f for f in out["rs1799853"] if f.population == "EUR"][0]
-    assert eur.af == pytest.approx(0.1243)
-    assert eur.scope == "global"
-    sas = [f for f in out["rs1799853"] if f.population == "SAS"][0]
-    assert sas.scope == "india_proxy", "1000G SAS is a diaspora proxy, not India"
+def test_gidb_oversized_region_is_refused_before_the_request(monkeypatch):
+    called = []
+    monkeypatch.setattr(genomeindia, "request",
+                        lambda *a, **k: called.append(1) or FakeResponse("{}"))
+    res = genomeindia.by_location("chr1:1-200000")
+    assert res.status == "unavailable"
+    assert "100,000 bp" in res.reason
+    assert not called, "an over-limit region must not reach the network"
 
 
-def test_ensembl_batch_omits_an_rsid_ensembl_does_not_know(monkeypatch):
-    """A gap in the batch response is unknown, not a frequency of zero."""
-    body = json.dumps({"rs1799853": {"populations": _pops(("ALL", "T", 0.05, 1))}})
-    monkeypatch.setattr(ensembl, "request", lambda *a, **k: FakeResponse(body))
-    out = ensembl.variants(["rs1799853", "rs000000000"])
-    assert "rs000000000" not in out
+def test_gidb_successful_location_query(monkeypatch):
+    body = json.dumps({"results": {"chr10:94942240-94942340": {
+        "count": 1,
+        "variants": [{"GIDB_ID": "chr10_94942290_C_T", "CHROM": "10",
+                      "POS": 94942290, "REF": "C", "ALT": "T",
+                      "SYMBOL": "CYP2C9", "freq": "0.028", "AN": 19536,
+                      "NS": 9768, "Existing_variation": "rs1799853",
+                      "Consequence": "missense_variant", "IMPACT": "MODERATE"}],
+    }}})
+    monkeypatch.setattr(genomeindia, "request",
+                        lambda *a, **k: FakeResponse(body))
+    res = genomeindia.by_rsid("rs1799853", "10", 94942290)
+    assert res.status == "ok"
+    assert len(res.frequencies) == 1
+    f = res.frequencies[0]
+    assert f.af == pytest.approx(0.028)
+    assert f.sampled_in_india is True
+    assert f.scope == "india"
 
 
-def test_ensembl_batch_survives_an_unreachable_endpoint(monkeypatch):
-    monkeypatch.setattr(ensembl, "request", lambda *a, **k: None)
-    assert ensembl.variants(["rs1799853"]) == {}
+def test_gidb_rsid_without_coordinates_is_not_applicable(monkeypatch):
+    res = genomeindia.by_rsid("rs1799853", None, None)
+    assert res.status == "n/a"
+    assert res.is_evidence is False
 
 
 # --- gnomAD ------------------------------------------------------------------
@@ -246,7 +225,7 @@ def test_missing_local_vcf_is_unavailable(monkeypatch):
 # --- the JSON guard itself ---------------------------------------------------
 
 @pytest.mark.parametrize("body", [
-    PHP_CRASH,
+    GIDB_PHP_CRASH,
     '"<br />\\n<b>Fatal error</b>: Uncaught ..."',
     "<!DOCTYPE html><html><body>nope</body></html>",
     "",
@@ -266,50 +245,42 @@ def test_breaker_short_circuits_a_repeatedly_failing_source(monkeypatch):
     retry cost on every query is what turned a cold lookup into two minutes."""
     from app.core import breaker
 
-    breaker.reset("indigen")
+    breaker.reset("gidb")
     calls = []
 
     def fake(*a, **k):
         calls.append(1)
-        return FakeResponse(PHP_CRASH)
+        return FakeResponse(GIDB_PHP_CRASH)
 
-    monkeypatch.setattr(indigen, "request", fake)
+    monkeypatch.setattr(genomeindia, "request", fake)
 
     for _ in range(breaker.FAILURE_THRESHOLD):
-        assert indigen.query("CYP2C9").status == "unavailable"
+        assert genomeindia.by_gene("CYP2C9").status == "unavailable"
     before = len(calls)
 
-    res = indigen.query("CYP2C9")
+    res = genomeindia.by_gene("CYP2C9")
     assert res.status == "unavailable", "short-circuiting must still be unavailable"
     assert res.is_evidence is False, "and must never become evidence of absence"
     assert len(calls) == before, "the breaker should have skipped the network"
     assert "skipped" in res.reason
 
-    breaker.reset("indigen")
+    breaker.reset("gidb")
 
 
-def test_breaker_closes_again_after_a_good_answer(monkeypatch):
-    """Two failures then a success must not leave the breaker one call from
-    opening: a source that answered is healthy."""
+def test_breaker_ignores_a_valid_rejection(monkeypatch):
+    """A 'you asked wrongly' reply means the server is healthy; it must not
+    count toward opening the breaker."""
     from app.core import breaker
 
-    breaker.reset("indigen")
-    monkeypatch.setattr(indigen, "request", lambda *a, **k: None)
-    for _ in range(breaker.FAILURE_THRESHOLD - 1):
-        indigen.query("CYP2C9")
+    breaker.reset("gidb")
+    body = json.dumps({"error": "Invalid type: rsid"})
+    monkeypatch.setattr(genomeindia, "request", lambda *a, **k: FakeResponse(body))
 
-    good = json.dumps({"mydata": [{
-        "Chr": "chr10", "Start": 94942290, "Ref": "C", "Alt": "T",
-        "Info": "AC=63;AF=0.031;AN=2050"}]})
-    monkeypatch.setattr(indigen, "request", lambda *a, **k: FakeResponse(good))
-    assert indigen.query("CYP2C9").status == "ok"
+    for _ in range(breaker.FAILURE_THRESHOLD + 2):
+        genomeindia.by_gene("CYP2C9")
+    assert breaker.is_open("gidb") is False
 
-    monkeypatch.setattr(indigen, "request", lambda *a, **k: None)
-    for _ in range(breaker.FAILURE_THRESHOLD - 1):
-        indigen.query("CYP2C9")
-    assert breaker.is_open("indigen") is False
-
-    breaker.reset("indigen")
+    breaker.reset("gidb")
 
 
 def test_breaker_recovers_after_cooldown(monkeypatch):
@@ -318,17 +289,17 @@ def test_breaker_recovers_after_cooldown(monkeypatch):
     from app.core import breaker
     _real_now = _time.time()
 
-    breaker.reset("indigen")
+    breaker.reset("gidb")
     for _ in range(breaker.FAILURE_THRESHOLD):
-        breaker.record_failure("indigen", "down")
-    assert breaker.is_open("indigen") is True
+        breaker.record_failure("gidb", "down")
+    assert breaker.is_open("gidb") is True
 
     # Jump past the cooldown instead of sleeping through it.
     import time as _time
     monkeypatch.setattr(_time, "time", lambda: _real_now + breaker.COOLDOWN_SECONDS + 1)
-    assert breaker.is_open("indigen") is False, "one trial call must be let through"
+    assert breaker.is_open("gidb") is False, "one trial call must be let through"
 
-    breaker.reset("indigen")
+    breaker.reset("gidb")
 
 
 def test_gnomad_ambiguous_rsid_is_flagged_for_retry(monkeypatch):

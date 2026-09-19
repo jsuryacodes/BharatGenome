@@ -56,7 +56,3 @@ __pycache__/
 
 # stray archive, not part of the project
 backend zip.zip
-
-# local dev venvs
-backend/.venv*/
-backend/.pytest-tmp/

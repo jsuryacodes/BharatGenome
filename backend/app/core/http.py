@@ -5,8 +5,8 @@ Three things this guarantees, because every source downstream relies on them:
   1. It never raises. A dead network returns None, which callers turn into an
      ``unavailable`` result -- never into ``absent``.
   2. It retries 5xx and honours 429 Retry-After, with per-host rate limiting.
-  3. ``json_body`` refuses to hand back a non-JSON body. A PHP-backed upstream
-     can answer HTTP 200 with ``Content-Type: application/json`` and a fatal
+  3. ``json_body`` refuses to hand back a non-JSON body. GI-DB currently
+     answers HTTP 200 with ``Content-Type: application/json`` and a PHP fatal
      error in the body; trusting the header there is exactly how a broken
      server gets misreported as "variant not found in India".
 """

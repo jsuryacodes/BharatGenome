@@ -148,43 +148,10 @@ Details: [docs/architecture.md](docs/architecture.md) ·
 
 ---
 
-## The data
-
-Two resources answer every query, one on each side of the comparison.
-
-| Side | Resource | Cohort | How it is read |
-| --- | --- | --- | --- |
-| **India** | **CSIR IndiGen** | 1,029 healthy Indian genomes | `clingen.igib.res.in/indigen/data.php`, by rsID, gene symbol or `chr:pos:ref:alt`. The cohort frequency is parsed from the raw VCF `Info` string, never from the ANNOVAR annotation columns beside it. |
-| **Global** | **1000 Genomes** | 2,504 genomes | The Ensembl REST API (below). |
-
-Two India-sampled supplements ride alongside IndiGen: the CSIR IndiGen
-mobile-element (Alu) callset shipped with this repository, and an optional
-local IndiGenomes SNV VCF. **gnomAD v4** is kept as a secondary global
-cross-reference. GenomeIndia (GI-DB) has been removed.
-
-### 1000 Genomes, through Ensembl REST
-
-```
-GET  /variation/human/{rsid}?pops=1                  one variant, every population
-POST /variation/homo_sapiens?pops=1  {"ids": [...]}  the same, up to 200 at once
-GET  /overlap/id/{ENSEMBL_GENE_ID}?feature=variation every variant inside a gene
-```
-
-A **variant** query uses the first. A **gene** query uses the other two: the
-overlap endpoint establishes which variants the global catalogue holds inside
-the gene, and the batch endpoint fetches real frequencies for the shortlist the
-IndiGen scan ranked highest — so a gene is comparable on both sides instead of
-reporting `n/a` globally.
-
-Every 1000 Genomes "South Asian" cohort is a **diaspora** cohort — GIH
-(Houston), PJL (Lahore), BEB (Bangladesh), STU/ITU (UK). None was sampled in
-India, so `SAS` is labelled a proxy everywhere it appears and is never counted
-as Indian data.
-
-### Nothing is vendored
+## No genomic datasets are bundled — deliberately
 
 This repository contains **no downloaded genomic datasets** and **no synthetic
-genomic data standing in for one**. IndiGen, 1000 Genomes, gnomAD and similar
+genomic data standing in for one**. GenomeIndia, IndiGen, gnomAD and similar
 resources are not vendored here.
 
 Instead the repository ships provider *contracts*. A provider is the only
@@ -263,15 +230,13 @@ they are never bundled into client JavaScript.
 
 ## Current limitations
 
-- The Indian side rests on IndiGen's 1,029 genomes alone. Absence from a cohort
-  that size is weak evidence of absence from India, and the allele number is
-  reported beside every frequency so that is visible.
-- "Indian" is a single aggregate scope. Real Indian population structure is
-  regional, and the aggregate is a simplification the UI states on every result.
-- A gene's global column is fetched live only for the ranked rows a reader is
-  shown; rows further down carry the annotation instead, and say so.
-- Confidence is derived from data availability, cohort size and how much of the
-  comparison was cross-referenced live — never from effect size or significance.
+- No genomic provider is connected yet, so Explore reports absence rather than
+  results. That is the intended state of this build.
+- No literature provider is connected yet, so no papers are listed.
+- "Indian" is currently a single aggregate scope. Real Indian population
+  structure is regional, and the aggregate is a simplification the UI states on
+  every result.
+- Confidence is derived from data availability and sample size only.
 
 ## What teammates can implement next
 

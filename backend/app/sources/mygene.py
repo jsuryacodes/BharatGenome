@@ -14,7 +14,7 @@ MyGene.info resolves all of them to one canonical record::
 The aliases matter twice over. They normalise the input, and they widen the
 PubMed search: a 2004 paper indexes the name that was current in 2004.
 
-Coordinates come back too, which is what lets a gene query reach the
+Coordinates come back too, which is what lets a gene query reach GI-DB and the
 CSIR callset -- both of which answer by genomic window, not by symbol.
 """
 

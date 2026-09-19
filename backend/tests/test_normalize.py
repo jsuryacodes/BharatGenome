@@ -64,36 +64,9 @@ def test_unresolvable_variant_is_not_downgraded_to_a_gene(monkeypatch):
 
     nq = nm.normalize("rs1799853")
     assert nq.kind == "rsid"            # still a variant query
+    assert nq.status == "unresolved"
     assert nq.canonical == "rs1799853"  # passed through unchanged
     assert any("not evidence" in n for n in nq.notes)
-
-
-def test_a_recoder_outage_still_leaves_the_rsid_usable(monkeypatch):
-    """Ensembl and IndiGen both take an rsID directly, so an outage in the
-    *recoder* must cost the coordinates and nothing else. Dropping the
-    identifier made both sources report 'not applicable' and returned an empty
-    result for a variant that is in every database."""
-    monkeypatch.setattr(
-        recoder, "recode",
-        lambda term: ([], "Ensembl Variant Recoder unreachable", []))
-
-    nq = nm.normalize("rs1799853")
-    assert nq.rsid == "rs1799853"
-    # the identifier itself resolved; only the enrichment failed
-    assert nq.status == "ok"
-    assert nq.pos is None and nq.ref is None
-    assert any("only the coordinates" in n for n in nq.notes)
-
-
-def test_an_unparseable_variant_is_still_reported_as_unresolved(monkeypatch):
-    """Nothing usable came back, and that must not be dressed up as success."""
-    monkeypatch.setattr(
-        recoder, "recode",
-        lambda term: ([], "Ensembl Variant Recoder unreachable", []))
-
-    nq = nm.normalize("10-94942290-C-T")
-    assert nq.rsid is None
-    assert nq.status == "unresolved"
 
 
 def test_mygene_outage_keeps_the_symbol_as_typed(monkeypatch):

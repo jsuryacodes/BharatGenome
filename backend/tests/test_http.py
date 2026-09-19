@@ -101,8 +101,7 @@ def test_failure_reason_is_recorded(monkeypatch):
     "",
 ])
 def test_json_body_refuses_a_non_json_payload(body):
-    """A PHP-backed source can answer HTTP 200 with `Content-Type:
-    application/json` and a fatal error in the body. Trusting the header there
-    is how a broken server becomes a false claim that a variant is absent from
-    India."""
+    """GI-DB answers HTTP 200 with `Content-Type: application/json` and a PHP
+    fatal error in the body. Trusting the header there is how a broken server
+    becomes a false claim that a variant is absent from India."""
     assert http.json_body(_Response(200, text=body)) is None

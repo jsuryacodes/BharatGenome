@@ -58,7 +58,7 @@ def one() -> None:
 
   Meanwhile the India-sampled resources do exist and are public:
 """)
-    for key in ("indigen", "csir_alu"):
+    for key in ("genomeindia", "indigen"):
         c = COHORTS[key]
         print(f"     {c['name']:<24} {c['n_genomes']:>6,} genomes")
     print("""
@@ -154,8 +154,8 @@ def three(result: dict) -> None:
 def four() -> None:
     beat("4. THE HONESTY CHECK  -  a down source is not a finding")
     print("""
-  Suppose the IndiGen browser API goes down - as a PHP-backed service can,
-  answering HTTP 200 with a stack trace and a JSON content type.
+  GenomeIndia's API is down right now - its database refuses connections
+  and it answers HTTP 200 with a PHP stack trace and a JSON content type.
 
   A client that trusts the status code, or the content-type header, or
   "the request did not throw", records an empty result. That empty result
@@ -168,8 +168,8 @@ def four() -> None:
     eur = Frequency(source="1000G", population="EUR", label="EUR",
                     allele="T", af=0.1243, scope="global")
     broken = {
+        "genomeindia": unavailable("GI-DB", "database down"),
         "indigen": unavailable("IndiGen", "unreachable"),
-        "indigen_vcf": unavailable("IndiGenomes local VCF", "not configured"),
         "1000genomes": ok("1000G", frequencies=[eur]),
     }
     cov = coverage_mod.summarise(broken)
