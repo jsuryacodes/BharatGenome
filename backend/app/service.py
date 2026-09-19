@@ -259,6 +259,26 @@ def _gene_sources(nq: normalize_mod.NormalizedQuery,
     return sources
 
 
+def _lead_variant_sources(lead: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Live global frequencies for the variant that heads a gene scan.
+
+    The scan compares against European figures annotated inside the IndiGen
+    record. That is enough to rank, but a reader looking at the gene's headline
+    variant should see the live cohorts too, so this one variant is
+    cross-referenced for real: 1000 Genomes via Ensembl, and gnomAD by exact
+    variant_id, which cannot pick the wrong ALT at a multi-allelic site.
+    """
+    rsid = str(lead["rsid"])
+    chrom = str(lead.get("chrom") or "").removeprefix("chr")
+    # The scan only makes an SNV the lead, so REF/ALT form a gnomAD variant_id.
+    variant_id = f"{chrom}-{lead.get('pos')}-{lead.get('ref')}-{lead.get('alt')}"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_ens = pool.submit(ensembl.variant, rsid)
+        f_gno = pool.submit(gnomad.variant, rsid, variant_id=variant_id)
+        return {"1000genomes": f_ens.result().as_dict(),
+                "gnomad": f_gno.result().as_dict()}
+
+
 def lookup(query: str, *, literature: bool = True,
            max_papers: int = 8, fulltext: bool = True,
            on_progress: Callable[[dict[str, Any]], None] | None = None,
@@ -279,7 +299,8 @@ def lookup(query: str, *, literature: bool = True,
         + len(_SOURCE_STEPS.get(nq.kind, _SOURCE_STEPS["gene"]))
         + (1 if nq.kind in ("rsid", "variant") and VCF_FILE_PATH and nq.rsid else 0)
         + 2                                                  # coverage, assessment
-        + (1 if nq.kind in ("gene", "region") else 0)         # gene scan
+        # gene scan, then the cross-reference of the variant it leads with
+        + (2 if nq.kind in ("gene", "region") else 0)
         + (1 if literature else 0)
     )
     progress.step(f"Query resolved as {_KIND_PHRASE.get(nq.kind, nq.kind)}")
@@ -350,6 +371,17 @@ def lookup(query: str, *, literature: bool = True,
             f"European-ancestry frequency to compare against."
         )
         progress.step("Gene catalogue scanned")
+
+        lead = out["gene_scan"].get("lead_variant")
+        if lead:
+            out["lead_variant"] = {**lead, "sources": _lead_variant_sources(lead)}
+        # Counted either way: the step is "cross-reference the lead variant",
+        # and finding there is no lead to cross-reference completes it just as
+        # much as fetching two cohorts does. Counting it only when a lead turns
+        # up would mean a total that changes mid-run, and a bar that goes
+        # backwards.
+        progress.step("Lead variant cross-referenced" if lead
+                      else "No lead variant to cross-reference")
 
     if literature:
         out["literature"] = pubmed.search(
