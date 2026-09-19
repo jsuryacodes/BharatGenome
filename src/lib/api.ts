@@ -62,6 +62,64 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
+/** One completed step of the backend pipeline. Never an estimate. */
+export type AnalyzeProgress = {
+  label: string;
+  done: number;
+  total: number;
+};
+
+/**
+ * Run a comparison over server-sent events, reporting each pipeline step as
+ * the backend finishes it.
+ *
+ * Resolves with the same AnalyzeResponse as `analyze`. Rejects with status 502
+ * when the pipeline itself failed — there is no point retrying that — and with
+ * status 0 when the stream dropped before a result arrived, which the caller
+ * can still answer by falling back to the plain POST.
+ */
+function analyzeStream(
+  body: AnalyzeRequest,
+  onProgress: (progress: AnalyzeProgress) => void,
+): Promise<AnalyzeResponse> {
+  const params = new URLSearchParams({
+    query: body.query,
+    kind: body.kind ?? "auto",
+  });
+  return new Promise((resolve, reject) => {
+    const source = new EventSource(
+      `${API_BASE_URL}/api/analyze/stream?${params}`,
+    );
+    // EventSource reconnects on its own, and this endpoint is far too
+    // expensive to re-run by accident, so every outcome closes it first.
+    const settle = (finish: () => void) => {
+      source.close();
+      finish();
+    };
+    source.addEventListener("progress", (e) =>
+      onProgress(JSON.parse(e.data) as AnalyzeProgress),
+    );
+    source.addEventListener("result", (e) =>
+      settle(() => resolve(JSON.parse(e.data) as AnalyzeResponse)),
+    );
+    source.addEventListener("failed", (e) =>
+      settle(() =>
+        reject(new ApiError((JSON.parse(e.data) as { detail: string }).detail, 502)),
+      ),
+    );
+    source.addEventListener("error", () =>
+      settle(() =>
+        reject(
+          new ApiError(
+            "The comparison stream ended before a result arrived.",
+            0,
+          ),
+        ),
+      ),
+    );
+  });
+}
+
 export const api = {
   health: () => request<HealthResponse>("/api/health"),
 
@@ -70,6 +128,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+
+  analyzeStream,
 
   searchLiterature: (body: LiteratureSearchRequest) =>
     request<LiteratureResult>("/api/literature/search", {

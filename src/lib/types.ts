@@ -236,7 +236,7 @@ export interface HealthResponse {
 }
 
 export interface HealthCheck {
-  /** Stable source key (genomeindia, indigen, 1000genomes, gnomad, pubmed, ...). */
+  /** Stable source key (indigen, 1000genomes, gnomad, csir_alu, pubmed, ...). */
   key: string;
   /** Display label; may carry the failure reason appended to it. */
   source: string;

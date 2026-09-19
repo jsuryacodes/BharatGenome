@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+from app import service
 from app.main import app
 
 client = TestClient(app)
@@ -511,3 +512,98 @@ def test_gene_rows_keep_the_annotation_when_nothing_was_fetched(monkeypatch):
     row = next(r for r in rows if r["allele"] == "rs1801133 G>A")
     assert row["global_frequency"] == pytest.approx(0.3397)
     assert "1000G EUR live" not in (row["note"] or "")
+
+# --- GET /api/analyze/stream: the Explore page's progress bar ----------------
+def _sse(text: str) -> list[tuple[str, dict]]:
+    """Parse an SSE body into (event name, payload) pairs."""
+    import json
+
+    out = []
+    for block in text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        out.append((lines["event"], json.loads(lines["data"])))
+    return out
+
+
+def test_analyze_stream_reports_every_step_then_the_result(monkeypatch):
+    def lookup(*a, on_progress=None, **k):
+        for done, label in enumerate(["Query resolved as a gene",
+                                      "IndiGen (CSIR-IGIB) answered",
+                                      "Literature searched"], start=1):
+            on_progress({"label": label, "done": done, "total": 3})
+        return GENE_SAMPLE
+
+    monkeypatch.setattr("app.api.analyze.service.lookup", lookup)
+    r = client.get("/api/analyze/stream", params={"query": "MTHFR"})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+
+    events = _sse(r.text)
+    assert [name for name, _ in events] == ["progress"] * 3 + ["result"]
+    # The bar is driven straight off these: monotonic, and never over 100%.
+    steps = [payload for name, payload in events if name == "progress"]
+    assert [s["done"] for s in steps] == [1, 2, 3]
+    assert all(s["done"] <= s["total"] for s in steps)
+    assert steps[1]["label"] == "IndiGen (CSIR-IGIB) answered"
+    assert events[-1][1]["identity"]["gene_symbol"] == "MTHFR"
+
+
+def test_analyze_stream_reports_a_pipeline_failure_without_closing_as_ok(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("upstream exploded")
+
+    monkeypatch.setattr("app.api.analyze.service.lookup", boom)
+    events = _sse(client.get("/api/analyze/stream", params={"query": "MTHFR"}).text)
+    # Named `failed`, not `error`: EventSource reserves `error` for the
+    # transport, and the page retries only the transport case.
+    assert events == [("failed", {"detail": "RuntimeError: upstream exploded"})]
+
+
+def test_every_source_step_has_a_label_to_report():
+    assert set(service._SOURCE_STEPS) == {"rsid", "variant", "gene", "region"}
+    for kind, keys in service._SOURCE_STEPS.items():
+        assert keys, kind
+        assert set(keys) <= set(service.SOURCE_LABELS), kind
+
+
+@pytest.mark.parametrize("query", ["MTHFR", "rs1801133"])
+def test_the_step_total_matches_the_steps_the_pipeline_really_runs(monkeypatch, query):
+    """The bar must finish full, on every query kind.
+
+    `lookup` declares its step total up front and then counts steps off as it
+    completes them, and the two are written thirty lines apart. A step added to
+    the pipeline without a matching term in the total leaves the bar stranded
+    short of 100%, or jumps the denominator mid-run -- which is exactly what a
+    progress bar is not allowed to do. This runs the real pipeline with the
+    network stubbed out and holds the two to each other.
+    """
+    # An unreachable source trips its circuit breaker, and that state is global
+    # to the process. Give this run its own, so a later test does not inherit a
+    # source this one knocked out.
+    monkeypatch.setattr("app.core.breaker._state", {})
+    for source in ("mygene", "indigen", "pubmed", "gnomad", "recoder",
+                   "ensembl"):
+        monkeypatch.setattr(f"app.sources.{source}.request", lambda *a, **k: None)
+
+    seen: list[dict] = []
+    service.lookup(query, on_progress=seen.append)
+
+    assert seen, "the pipeline reported no progress at all"
+    assert [e["done"] for e in seen] == list(range(1, len(seen) + 1))
+    assert {e["total"] for e in seen} == {len(seen)}, "the total moved mid-run"
+    assert all(e["label"] for e in seen)
+
+
+def test_progress_is_a_noop_without_a_sink():
+    p = service.Progress()
+    p.step("counted but not reported")
+    assert p.done == 1
+
+
+def test_progress_never_reports_more_than_complete():
+    seen = []
+    p = service.Progress(seen.append)
+    p.total = 1
+    p.step("one")
+    p.step("a step the total did not know about")
+    assert [e["done"] <= e["total"] for e in seen] == [True, True]

@@ -12,11 +12,16 @@ queried stays visibly unknown.
 
 from __future__ import annotations
 
+import json
 import math
+import queue
+import threading
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app import service
@@ -1116,3 +1121,51 @@ def analyze(request: AnalyzeRequest) -> AnalyzeResponse:
         raise HTTPException(status_code=502,
                             detail=f"{type(exc).__name__}: {exc}") from exc
     return build(request, result)
+
+
+@router.get("/analyze/stream", tags=["query"])
+def analyze_stream(
+    query: str = Query(..., min_length=1, max_length=200),
+    kind: QueryKind = "auto",
+) -> StreamingResponse:
+    """The same comparison as POST /api/analyze, reported step by step.
+
+    Sent as server-sent events so the Explore page can show how far along the
+    lookup is. Three event names: `progress` for a completed pipeline step,
+    `result` for the finished AnalyzeResponse, `failed` for a pipeline error.
+    The failure event is deliberately not called `error`, which the browser's
+    EventSource already uses for transport problems; the page has to tell a
+    pipeline failure apart from a dropped connection to know whether retrying
+    is worth anything.
+
+    `lookup` is blocking, so it runs on its own thread and reports through a
+    queue -- otherwise every event would arrive at once, after the work.
+    """
+    request = AnalyzeRequest(query=query.strip(), kind=kind)
+    events: queue.Queue[tuple[str, Any] | None] = queue.Queue()
+
+    def run() -> None:
+        try:
+            result = service.lookup(
+                request.query, max_papers=6, fulltext=False,
+                on_progress=lambda event: events.put(("progress", event)),
+            )
+            events.put(("result", build(request, result).model_dump(mode="json")))
+        except Exception as exc:  # reported to the page, never a bare 500
+            events.put(("failed", {"detail": f"{type(exc).__name__}: {exc}"}))
+        finally:
+            events.put(None)
+
+    def stream() -> Iterator[str]:
+        threading.Thread(target=run, daemon=True).start()
+        while (item := events.get()) is not None:
+            name, payload = item
+            yield f"event: {name}\ndata: {json.dumps(payload)}\n\n"
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        # Without these a proxy is free to buffer the whole stream and deliver
+        # the progress events alongside the result, which is no progress at all.
+        headers={"cache-control": "no-store", "x-accel-buffering": "no"},
+    )

@@ -23,6 +23,7 @@ live 1000 Genomes frequencies to the ones the Indian catalogue ranked highest.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from typing import Any
@@ -51,6 +52,49 @@ MAX_VARIANTS_IN_RESPONSE = 200
 #: of requests to annotate rows nobody sees.
 MAX_LIVE_GENE_VARIANTS = 60
 
+#: The network work each query kind actually does, in the order the pipeline
+#: completes it. Sources that only answer "not applicable" for a kind cost
+#: nothing and are left out, so the step count matches what the user waits for.
+_SOURCE_STEPS: dict[str, tuple[str, ...]] = {
+    "rsid": ("1000genomes", "gnomad", "indigen", "csir_alu"),
+    "variant": ("1000genomes", "gnomad", "indigen", "csir_alu"),
+    # A gene asks Ensembl twice: once for the gene record, and once for the
+    # variants overlapping it, which is what gives the gene a global column.
+    "gene": ("ensembl_gene", "indigen", "csir_alu", "1000genomes"),
+    "region": ("csir_alu",),
+}
+
+#: What each kind is called in the progress label the page shows.
+_KIND_PHRASE = {"rsid": "an rsID", "variant": "a variant",
+                "gene": "a gene symbol", "region": "a region"}
+
+
+class Progress:
+    """Reports each pipeline step to a sink at the moment it finishes.
+
+    The Explore page's progress bar is driven by this, so the same rule the
+    rest of the service follows applies here: nothing is estimated. An event
+    means that step is done, and the bar moves only because work completed --
+    never on a timer. Without a sink every call is a no-op, which is the path
+    /lookup, the CLI and the notebook take.
+    """
+
+    def __init__(self, sink: Callable[[dict[str, Any]], None] | None = None) -> None:
+        self._sink = sink
+        self.total = 0
+        self.done = 0
+
+    def step(self, label: str) -> None:
+        self.done += 1
+        if self._sink is not None:
+            # A drifted count must never report more than 100% complete.
+            self._sink({"label": label, "done": self.done,
+                        "total": max(self.total, self.done)})
+
+    def source(self, key: str) -> None:
+        """One source has answered -- including by declining to."""
+        self.step(f"{SOURCE_LABELS.get(key, key)} answered")
+
 
 def classify(query: str) -> str:
     """The query kind, resolved over the network.
@@ -62,7 +106,8 @@ def classify(query: str) -> str:
     return normalize_mod.normalize(query).kind
 
 
-def _variant_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResult]:
+def _variant_sources(nq: normalize_mod.NormalizedQuery,
+                     progress: Progress) -> dict[str, SourceResult]:
     """Cross-reference one variant across every resource that can answer."""
     sources: dict[str, SourceResult] = {}
     rsid = nq.rsid
@@ -86,11 +131,14 @@ def _variant_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResul
             ensembl.SOURCE,
             "the Ensembl variation endpoint is keyed on an rsID, and this "
             "variant has none in dbSNP")
+        progress.source("1000genomes")
         sources["gnomad"] = f_gno.result()
+        progress.source("gnomad")
         sources["indigen"] = f_ind.result() if f_ind else not_applicable(
             indigen.SOURCE,
             "IndiGen takes an rsID, a gene symbol or chr:pos:ref:alt, and "
             "neither an rsID nor full coordinates were resolved")
+        progress.source("indigen")
         vep_symbol = f_vep.result() if f_vep else None
 
     # A multi-allelic rsID was pinned to one ALT before any source was asked,
@@ -143,8 +191,10 @@ def _variant_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResul
     # one, because a common MEI beside the queried site is a real confounder
     # for imputation at that locus.
     sources["csir_alu"] = csir.for_variant(chrom, pos)
+    progress.source("csir_alu")
     if VCF_FILE_PATH and rsid:
         sources["indigen_vcf"] = indigen.local_vcf(rsid)
+        progress.source("indigen_vcf")
 
     if not nq.gene_symbol:
         if vep_symbol:
@@ -161,9 +211,12 @@ def _variant_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResul
     return sources
 
 
-def _region_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResult]:
+def _region_sources(nq: normalize_mod.NormalizedQuery,
+                    progress: Progress) -> dict[str, SourceResult]:
+    alu = csir.by_region(nq.chrom, nq.start, nq.end)
+    progress.source("csir_alu")
     return {
-        "csir_alu": csir.by_region(nq.chrom, nq.start, nq.end),
+        "csir_alu": alu,
         "indigen": not_applicable(
             indigen.SOURCE,
             "the IndiGen browser API takes an rsID, a gene symbol or a single "
@@ -178,7 +231,8 @@ def _region_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResult
     }
 
 
-def _gene_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResult]:
+def _gene_sources(nq: normalize_mod.NormalizedQuery,
+                  progress: Progress) -> dict[str, SourceResult]:
     symbol = nq.gene_symbol or nq.canonical
     sources: dict[str, SourceResult] = {}
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -188,8 +242,11 @@ def _gene_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResult]:
         # the mobile-element callset can be scanned across the whole gene body.
         f_cs = pool.submit(csir.by_region, nq.chrom, nq.start, nq.end)
         sources["ensembl_gene"] = f_eg.result()
+        progress.source("ensembl_gene")
         sources["indigen"] = f_in.result()
+        progress.source("indigen")
         sources["csir_alu"] = f_cs.result()
+        progress.source("csir_alu")
 
     # Ensembl's coordinates are authoritative where MyGene had none.
     eg = sources["ensembl_gene"]
@@ -210,6 +267,7 @@ def _gene_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResult]:
             ensembl.SOURCE,
             f"the Ensembl overlap endpoint is keyed on a stable gene ID and "
             f"'{symbol}' did not resolve to one")
+    progress.source("1000genomes")
 
     sources["gnomad"] = not_applicable(
         gnomad.SOURCE,
@@ -325,9 +383,31 @@ def _cross_reference_gene(scan: dict[str, Any],
 
 
 def lookup(query: str, *, literature: bool = True,
-           max_papers: int = 8, fulltext: bool = True) -> dict[str, Any]:
+           max_papers: int = 8, fulltext: bool = True,
+           on_progress: Callable[[dict[str, Any]], None] | None = None,
+           ) -> dict[str, Any]:
+    """Run the pipeline. `on_progress` receives one event per completed step.
+
+    The step total is only knowable once normalisation has said what the query
+    is, because a gene, a variant and a region each query a different set of
+    sources. So the first event carries both the total and the first completed
+    step, and a caller with nothing to show before that has genuinely made no
+    measurable progress yet.
+    """
+    progress = Progress(on_progress)
     started = time.time()
     nq = normalize_mod.normalize(query)
+    progress.total = (
+        1                                                    # normalisation
+        + len(_SOURCE_STEPS.get(nq.kind, _SOURCE_STEPS["gene"]))
+        + (1 if nq.kind in ("rsid", "variant") and VCF_FILE_PATH and nq.rsid else 0)
+        + 2                                                  # coverage, assessment
+        # gene scan, the live cross-reference of its ranked rows, then the
+        # cross-reference of the variant it leads with
+        + (3 if nq.kind in ("gene", "region") else 0)
+        + (1 if literature else 0)
+    )
+    progress.step(f"Query resolved as {_KIND_PHRASE.get(nq.kind, nq.kind)}")
 
     out: dict[str, Any] = {
         "query": nq.raw,
@@ -339,11 +419,11 @@ def lookup(query: str, *, literature: bool = True,
     }
 
     if nq.kind in ("rsid", "variant"):
-        sources = _variant_sources(nq)
+        sources = _variant_sources(nq, progress)
     elif nq.kind == "region":
-        sources = _region_sources(nq)
+        sources = _region_sources(nq, progress)
     else:
-        sources = _gene_sources(nq)
+        sources = _gene_sources(nq, progress)
 
     out["gene_symbol"] = nq.gene_symbol
     if nq.kind == "region" or (nq.kind == "gene" and nq.start):
@@ -379,10 +459,12 @@ def lookup(query: str, *, literature: bool = True,
 
     cov = coverage_mod.summarise(sources)
     out["coverage"] = cov
+    progress.step("Source coverage scored")
 
     out["assessment"] = transferability.assess(
         all_freqs, cov, query=nq.canonical, query_type=nq.kind
     )
+    progress.step("Transferability assessed")
 
     # A gene or region is answered per variant, never as a pooled frequency.
     if nq.kind in ("gene", "region"):
@@ -393,6 +475,7 @@ def lookup(query: str, *, literature: bool = True,
         )
         scan = gene_scan_mod.scan(catalogue, gene=nq.gene_symbol or nq.canonical)
         out["gene_scan"] = scan
+        progress.step("Gene catalogue scanned")
 
         # The rows a reader sees, cross-referenced against live 1000 Genomes.
         ens = sources.get("1000genomes")
@@ -402,6 +485,14 @@ def lookup(query: str, *, literature: bool = True,
         scan["live_cross_reference"] = xref
         if "1000genomes" in out["sources"]:
             out["sources"]["1000genomes"].update(xref)
+        # Counted either way, for the same reason the lead-variant step below
+        # is: "cross-reference the ranked rows" completes whether or not the
+        # batch had anything to fetch, and a total that changed mid-run would
+        # send the bar backwards.
+        progress.step(
+            f"{xref['n_cross_referenced']} ranked variants cross-referenced "
+            f"against 1000 Genomes" if xref["n_cross_referenced"]
+            else "No ranked variant to cross-reference")
 
         out["assessment"]["gene_scan_note"] = (
             f"{scan['n_variants_in_catalogue']} catalogued variants scanned; "
@@ -413,20 +504,31 @@ def lookup(query: str, *, literature: bool = True,
         lead = scan.get("lead_variant")
         if lead:
             out["lead_variant"] = {**lead, "sources": _lead_variant_sources(lead)}
+        # Counted either way: the step is "cross-reference the lead variant",
+        # and finding there is no lead to cross-reference completes it just as
+        # much as fetching two cohorts does. Counting it only when a lead turns
+        # up would mean a total that changes mid-run, and a bar that goes
+        # backwards.
+        progress.step("Lead variant cross-referenced" if lead
+                      else "No lead variant to cross-reference")
 
     if literature:
         out["literature"] = pubmed.search(
             nq.canonical, gene=nq.gene_symbol, max_results=max_papers,
             terms=nq.literature_terms, fulltext=fulltext,
         )
+        progress.step("Literature searched")
 
     out["elapsed_seconds"] = round(time.time() - started, 2)
     return out
 
 
-#: Fallback display names, used when a probe times out before naming itself.
+#: Display names for every source key, used as the fallback when a health probe
+#: times out before naming itself and as the label on each progress event.
 SOURCE_LABELS = {
     "1000genomes": "Ensembl REST",
+    "ensembl_gene": "Ensembl gene record",
+    "indigen_vcf": "IndiGen local VCF",
     "gnomad": "gnomAD v4",
     "indigen": "IndiGen (CSIR-IGIB)",
     "csir_alu": "CSIR IndiGen mobile elements",
