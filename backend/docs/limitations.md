@@ -13,13 +13,12 @@ substantial chance of appearing zero times by sampling alone. The tool reports
 the allele number alongside every frequency and penalises small cohorts, but it
 cannot manufacture statistical power that the cohort does not have.
 
-**GenomeIndia's public API returns main-cohort frequency only.** The
-sub-population breakdown — the bio-geographic and linguistic strata that are the
-scientifically interesting part of a 83-population cohort — is available through
-the web interface but not the API. So the prototype can say "this variant is at
-3.1% in India" but cannot say "and at 9% in one Dravidian-speaking group". For a
-country with India's population structure, that is a real ceiling on the
-analysis, not a cosmetic one.
+**IndiGen publishes one aggregate Indian frequency.** There is no
+sub-population breakdown in the API — no bio-geographic or linguistic strata,
+which are the scientifically interesting part of any Indian cohort. So the
+prototype can say "this variant is at 3.1% in India" but cannot say "and at 9%
+in one Dravidian-speaking group". For a country with India's population
+structure, that is a real ceiling on the analysis, not a cosmetic one.
 
 **"European ancestry" and "Indian" are both coarse.** `NFE` and `EUR` pool
 populations that differ among themselves; "India-sampled" pools 83 populations
@@ -74,15 +73,20 @@ variant that matters should be re-queried by rsID for the live cross-reference.
 
 ## 3. Operational limits
 
-**GenomeIndia GI-DB was down during this prototype's development.** Its API
-returned a MongoDB connection error for every query. The client is written
-against the documented API and its parsing is unit-tested against a recorded
-successful response, but the GI-DB path has not been exercised end-to-end
-against a live, healthy server. When GI-DB recovers, the assessment should be
-re-run: it will gain a 9,768-genome cohort alongside IndiGen's 1,029, and some
-labels will change.
+**One India-sampled cohort carries the Indian side.** IndiGen's 1,029 genomes
+are the only India-sampled allele frequencies here, so when that API is
+unreachable no representation claim can be made at all and the tool says
+`INSUFFICIENT_DATA` rather than guessing. The mobile-element callset is
+India-sampled too but holds Alu insertions only, and is deliberately never
+allowed to stand in for an SNV answer.
 
-**Rate limits bound throughput.** GI-DB allows 30 requests/minute, and PubMed 3
+**A gene's global column is a shortlist, not the whole gene.** Ensembl's
+overlap endpoint establishes how many variants the global catalogue holds in a
+gene, but frequencies are fetched only for the ranked rows a reader is shown.
+A variant further down the ranking still carries its ANNOVAR annotation, and
+the row says which of the two it is.
+
+**Rate limits bound throughput.** Ensembl allows 15 requests/second, and PubMed 3
 requests/second without an API key. This is a single-researcher tool, not a
 batch annotation pipeline. Large analyses should use the bulk downloads from
 each resource directly.

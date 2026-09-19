@@ -4,7 +4,7 @@ The problem this solves
 -----------------------
 Before this module, a query was classified by two regexes: ``^rs\\d+$`` meant
 rsID, ``^chrN:start-end$`` meant region, and *everything else* meant gene. So
-``NM_000769.4:c.430C>T`` was sent to Ensembl, GI-DB and IndiGen as a gene
+``NM_000769.4:c.430C>T`` was sent to Ensembl and IndiGen as a gene
 symbol, all three correctly failed to find a gene by that name, and the result
 read as "this variant is in no database". It is in all of them; nobody asked.
 
@@ -230,7 +230,9 @@ def _apply_recoded(nq: NormalizedQuery, alleles: list[recoder.RecodedAllele]) ->
     with_rsid = [a for a in alleles if a.rsid]
     primary = with_rsid[0] if with_rsid else alleles[0]
 
-    nq.rsid = primary.rsid
+    # `or nq.rsid`: an rsID-shaped query already knows its own identifier, and
+    # a recoder block that carries coordinates but no rsID must not erase it.
+    nq.rsid = primary.rsid or nq.rsid
     nq.chrom = primary.chrom or nq.chrom
     nq.pos = primary.pos or nq.pos
     nq.ref = primary.ref or nq.ref
@@ -350,6 +352,15 @@ def normalize(raw: str) -> NormalizedQuery:
 
         nq.kind = "rsid" if shape in ("rsid", "bare_dbsnp") else "variant"
         nq.canonical = term
+        if nq.kind == "rsid":
+            # The user typed an rsID, so the rsID is already known. Recording it
+            # before the recoder is asked is what makes a recoder outage cost
+            # only the coordinates: Ensembl and IndiGen both take an rsID
+            # directly, and without this they were skipped as "not applicable"
+            # and the whole query came back empty because a *helper* was rate
+            # limited. The recoder still overwrites this with dbSNP's own
+            # spelling when it answers.
+            nq.rsid = term
 
         # The recoder parses a VCF record, not a hyphenated variant id: it
         # answers "no variant found with ID '10-94942290-C-T'" for the latter,
@@ -372,12 +383,21 @@ def normalize(raw: str) -> NormalizedQuery:
                     "by rsID will report it as not applicable, not as absent."
                 )
         else:
-            nq.status = "unresolved"
+            # Unresolved only when nothing usable came out of it. An rsID the
+            # user typed is usable on its own, and calling that "unresolved"
+            # would paint a complete, source-backed result as a failed query.
+            nq.status = "ok" if nq.rsid else "unresolved"
             nq.notes.append(
-                f"{error}. The query was passed through unchanged, so a source "
-                f"that cannot parse it will report 'unavailable' rather than "
-                f"'absent' -- this is a normalisation failure, not evidence "
-                f"that the variant is unknown."
+                f"{error}. "
+                + ("The identifier itself is still usable, so the sources that "
+                   "take an rsID were queried with it; only the coordinates and "
+                   "allele pair are missing. "
+                   if nq.rsid else
+                   "The query was passed through unchanged, so a source that "
+                   "cannot parse it will report 'unavailable' rather than "
+                   "'absent'. ")
+                + "This is a normalisation failure, not evidence "
+                "that the variant is unknown."
             )
             # An HGVS string still names its gene; keep that much for the
             # literature search even when the coordinate lookup failed.

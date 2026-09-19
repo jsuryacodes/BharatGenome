@@ -7,7 +7,7 @@ bundled in this repository and no frequency is ever fabricated.
 Intended real backends (each to be stood up behind its own endpoint by the
 genomic-data teammate, honouring each source's licence and access terms):
 
-  * Indian scope  — GenomeIndia / IndiGen-derived aggregate frequencies.
+  * Indian scope  — CSIR IndiGen-derived aggregate frequencies.
   * Global scope  — gnomAD or an equivalent broad reference aggregation.
 """
 

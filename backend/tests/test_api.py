@@ -70,7 +70,7 @@ def test_lookup_rejects_an_empty_query():
 
 def test_health_reports_per_source_state(monkeypatch):
     monkeypatch.setattr("app.api.routes.service.health", lambda: {
-        "checks": [{"key": "genomeindia", "source": "GI-DB", "up": False},
+        "checks": [{"key": "1000genomes", "source": "Ensembl REST", "up": False},
                    {"key": "indigen", "source": "IndiGen", "up": True}],
         "all_up": False, "india_sources_up": True,
         "note": "down sources are 'unavailable', never 'absent'",
@@ -80,13 +80,13 @@ def test_health_reports_per_source_state(monkeypatch):
     assert body["all_up"] is False
     assert body["india_sources_up"] is True
     # Clients join health to COHORTS on `key`; the label carries failure text.
-    assert [c["key"] for c in body["checks"]] == ["genomeindia", "indigen"]
+    assert [c["key"] for c in body["checks"]] == ["1000genomes", "indigen"]
 
 
 def test_cohorts_exposes_the_sampling_caveats():
     body = client.get("/api/cohorts").json()
     assert body["cohorts"]["1000genomes"]["sampled_in_india"] is False
-    assert body["cohorts"]["genomeindia"]["sampled_in_india"] is True
+    assert body["cohorts"]["indigen"]["sampled_in_india"] is True
     assert "diaspora" in body["cohorts"]["1000genomes"]["description"].lower()
 
 
@@ -201,15 +201,16 @@ GENE_SAMPLE = {
     "sources": {
         "indigen": {"source": "IndiGen (CSIR-IGIB)", "status": "ok",
                     "frequencies": [], "variants_total": 402},
-        "genomeindia": {"source": "GenomeIndia (GI-DB)", "status": "unavailable",
-                        "reason": "GI-DB upstream database is down",
+        "indigen_vcf": {"source": "IndiGenomes local VCF",
+                        "status": "unavailable",
+                        "reason": "no local VCF configured",
                         "frequencies": []},
         "gnomad": {"source": "gnomAD v4", "status": "n/a",
                    "reason": "no gene-level endpoint", "frequencies": []},
     },
     "coverage": {**SAMPLE["coverage"], "global_sources_ok": [],
-                 "india_sources_failed": ["genomeindia"],
-                 "sources_failed": ["genomeindia"]},
+                 "india_sources_failed": ["indigen_vcf"],
+                 "sources_failed": ["indigen_vcf"]},
     "assessment": {**SAMPLE["assessment"], "label": "GENE_SCAN",
                    "label_text": "Gene query", "score": None,
                    "frequencies_compared": {}},
@@ -275,8 +276,8 @@ def test_analyze_gene_keeps_an_unavailable_source_visible(monkeypatch):
     body = client.post("/api/analyze", json={"query": "MTHFR"}).json()
     indian = body["indian_population_data"]
     assert indian[0]["provider_id"] == "indigen" and indian[0]["status"] == "ok"
-    gidb = next(e for e in indian if e["provider_id"] == "genomeindia")
-    assert gidb["status"] == "error", "a down source must never read as no_data"
+    vcf = next(e for e in indian if e["provider_id"] == "indigen_vcf")
+    assert vcf["status"] == "error", "a down source must never read as no_data"
     rows = body["comparison"]["allele_frequency_deltas"]
     # The lead is in both scan lists, and shown once.
     assert [r["allele"] for r in rows] == ["rs3818762 G>C", "rs1801133 G>A"]
@@ -323,9 +324,6 @@ def test_analyze_allele_profile_reads_every_population(monkeypatch):
     assert profile["allele"] == "A"
     rows = {r["population"]: r for r in profile["rows"]}
     assert rows["IndiGen (CSIR)"]["allele_count"] == 297
-    # A down source stays in the profile, visibly without a number.
-    gidb = rows["GenomeIndia (GI-DB)"]
-    assert gidb["frequency"] is None and gidb["status"] == "error"
     # gnomAD exomes and genomes are summed, as the gnomAD browser does.
     assert rows["gnomAD, all samples"]["allele_number"] == 1100
     assert rows["gnomAD, all samples"]["frequency"] == pytest.approx(320 / 1100)
@@ -363,3 +361,153 @@ def test_analyze_reports_a_pipeline_failure_as_502(monkeypatch):
     r = client.post("/api/analyze", json={"query": "MTHFR"})
     assert r.status_code == 502
     assert "upstream exploded" in r.json()["detail"]
+
+
+# --- the population-context panel: who each column is actually about ---------
+
+def test_population_context_names_the_indian_and_global_populations(monkeypatch):
+    """The panel used to be three yes/no cells, which said that evidence
+    existed without ever saying for whom. Every population behind either
+    column must be named, and a diaspora cohort must be labelled as one."""
+    sample = {**SAMPLE, "normalized": {**SAMPLE.get("normalized", {}),
+                                       "raw": "rs1799853", "kind": "rsid",
+                                       "canonical": "rs1799853", "status": "ok",
+                                       "chrom": "10", "pos": 94942290,
+                                       "ref": "C", "alt": "T", "notes": []}}
+    sample["sources"] = {
+        "indigen": {"source": "IndiGen (CSIR-IGIB)", "status": "ok",
+                    "frequencies": [{"source": "IndiGen", "population": "IND",
+                                     "label": "IndiGen", "allele": "T",
+                                     "af": 0.031, "ac": 63, "an": 2050,
+                                     "scope": "india",
+                                     "sampled_in_india": True}]},
+        "1000genomes": {
+            "source": "1000 Genomes (Ensembl)", "status": "ok", "frequencies": [
+                {"source": "1000G", "population": "ALL", "label": "ALL",
+                 "allele": "T", "af": 0.0479, "scope": "global"},
+                {"source": "1000G", "population": "SAS", "label": "SAS",
+                 "allele": "T", "af": 0.0348, "scope": "india_proxy"},
+                {"source": "1000G", "population": "EUR", "label": "EUR",
+                 "allele": "T", "af": 0.1243, "scope": "global"},
+            ]},
+    }
+    monkeypatch.setattr("app.api.analyze.service.lookup", lambda *a, **k: sample)
+    coverage = client.post("/api/analyze",
+                           json={"query": "rs1799853"}).json()["comparison"]["coverage"]
+
+    india = {p["label"]: p for p in coverage["indian_populations"]}
+    assert india, "the Indian column must name the cohort behind it"
+    assert all(p["sampled_in_india"] for p in india.values())
+    assert india["IndiGen (CSIR)"]["frequency"] == pytest.approx(0.031)
+
+    world = {p["label"]: p for p in coverage["global_populations"]}
+    assert "1000 Genomes, all samples" in world
+    assert "European (1000 Genomes)" in world
+    diaspora = world["South Asian diaspora (1000 Genomes)"]
+    assert diaspora["scope"] == "diaspora"
+    assert diaspora["sampled_in_india"] is False, (
+        "1000G SAS is sampled in Houston, Lahore, Dhaka and the UK")
+
+
+def test_population_context_is_comparable_when_both_sides_answered(monkeypatch):
+    sample = {**SAMPLE, "assessment": {
+        **SAMPLE["assessment"],
+        "frequencies_compared": {"india_sampled_maf": 0.031,
+                                 "european_ancestry_maf": 0.1243,
+                                 "global_maf": 0.0479,
+                                 "india_allele_number": 2050}}}
+    monkeypatch.setattr("app.api.analyze.service.lookup", lambda *a, **k: sample)
+    coverage = client.post("/api/analyze",
+                           json={"query": "rs1799853"}).json()["comparison"]["coverage"]
+    assert coverage["indian_data_available"] is True
+    assert coverage["global_data_available"] is True
+    assert coverage["comparable"] is True
+
+
+# --- research confidence -----------------------------------------------------
+
+def test_variant_confidence_is_high_when_both_sides_are_well_covered(monkeypatch):
+    sample = {**SAMPLE, "assessment": {
+        **SAMPLE["assessment"],
+        "frequencies_compared": {"india_sampled_maf": 0.031,
+                                 "european_ancestry_maf": 0.1243,
+                                 "global_maf": 0.0479,
+                                 "india_allele_number": 2050}}}
+    monkeypatch.setattr("app.api.analyze.service.lookup", lambda *a, **k: sample)
+    body = client.post("/api/analyze", json={"query": "rs1799853"}).json()
+    assert body["comparison"]["evidence_assessment"]["confidence"] == "high"
+
+
+def test_variant_confidence_falls_back_when_the_cohort_is_small(monkeypatch):
+    sample = {**SAMPLE, "assessment": {
+        **SAMPLE["assessment"],
+        "frequencies_compared": {"india_sampled_maf": 0.031,
+                                 "european_ancestry_maf": 0.1243,
+                                 "india_allele_number": 120}}}
+    monkeypatch.setattr("app.api.analyze.service.lookup", lambda *a, **k: sample)
+    body = client.post("/api/analyze", json={"query": "rs1799853"}).json()
+    assert body["comparison"]["evidence_assessment"]["confidence"] == "low"
+
+
+def test_gene_confidence_rises_with_a_live_cross_reference(monkeypatch):
+    """A gene used to be pinned at "low" whatever the run achieved. Now that
+    the ranked rows are fetched live from 1000 Genomes, a well-covered gene
+    must be able to reach "high"."""
+    from app.api.analyze import _gene_confidence
+
+    coverage = {"india_queried": True, "global_sources_ok": ["1000genomes"]}
+    rich = {"n_ranked": 90, "live_cross_reference": {"n_cross_referenced": 30}}
+    assert _gene_confidence(rich, coverage) == "high"
+
+    thin = {"n_ranked": 4, "live_cross_reference": {"n_cross_referenced": 2}}
+    assert _gene_confidence(thin, coverage) == "moderate"
+
+    no_global = {"india_queried": True, "global_sources_ok": []}
+    assert _gene_confidence(rich, no_global) == "low"
+
+    assert _gene_confidence(rich, {"india_queried": False}) == "unknown"
+    assert _gene_confidence({}, coverage) == "unknown"
+
+
+def test_gene_confidence_is_read_from_the_scan_end_to_end(monkeypatch):
+    sample = {**GENE_SAMPLE}
+    sample["coverage"] = {**GENE_SAMPLE["coverage"],
+                          "global_sources_ok": ["1000genomes"]}
+    sample["gene_scan"] = {**GENE_SAMPLE["gene_scan"],
+                           "live_cross_reference": {"n_cross_referenced": 12,
+                                                    "n_requested": 12}}
+    monkeypatch.setattr("app.api.analyze.service.lookup", lambda *a, **k: sample)
+    body = client.post("/api/analyze", json={"query": "MTHFR"}).json()
+    assert body["comparison"]["evidence_assessment"]["confidence"] == "high"
+
+
+# --- a gene's European column, fetched live ----------------------------------
+
+def test_gene_rows_prefer_the_live_1000_genomes_frequency(monkeypatch):
+    """Where a row carries a live figure it must be used, and the ratio
+    recomputed from it -- not left on the static ANNOVAR annotation."""
+    lead = {**LEAD, "af_1000g_eur": 0.24, "af_1000g_sas": 0.16,
+            "cross_referenced_1000g": True}
+    sample = {**GENE_SAMPLE, "gene_scan": {
+        **GENE_SAMPLE["gene_scan"],
+        "protein_altering_divergent": [lead],
+        "top_divergent": [lead]}}
+    monkeypatch.setattr("app.api.analyze.service.lookup", lambda *a, **k: sample)
+    rows = client.post("/api/analyze",
+                       json={"query": "MTHFR"}).json()["comparison"][
+                           "allele_frequency_deltas"]
+    row = next(r for r in rows if r["allele"] == "rs1801133 G>A")
+    assert row["global_frequency"] == pytest.approx(0.24), "live, not 0.3397"
+    assert row["fold_change"] == pytest.approx((297 / 2050) / 0.24)
+    assert "1000G EUR live" in row["note"]
+    assert "SAS diaspora 16.0%" in row["note"]
+
+
+def test_gene_rows_keep_the_annotation_when_nothing_was_fetched(monkeypatch):
+    monkeypatch.setattr("app.api.analyze.service.lookup", lambda *a, **k: GENE_SAMPLE)
+    rows = client.post("/api/analyze",
+                       json={"query": "MTHFR"}).json()["comparison"][
+                           "allele_frequency_deltas"]
+    row = next(r for r in rows if r["allele"] == "rs1801133 G>A")
+    assert row["global_frequency"] == pytest.approx(0.3397)
+    assert "1000G EUR live" not in (row["note"] or "")

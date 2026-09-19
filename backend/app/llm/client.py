@@ -9,7 +9,7 @@ they mean to a researcher, not to recall genomics from training.
 
 This matters more here than in most applications. A model asked "what is the
 frequency of rs1799853 in Indians?" will answer from memory, fluently, and be
-wrong -- and a wrong allele frequency attributed to GenomeIndia is exactly the
+wrong -- and a wrong allele frequency attributed to IndiGen is exactly the
 sort of claim this service exists to prevent. So the rules are in the system
 prompt, the payload carries everything needed to follow them, and every summary
 is labelled with the model that wrote it.

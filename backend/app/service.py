@@ -6,11 +6,18 @@ code path.
 
 The first step is normalisation (app/normalize.py), and it is what makes the
 rest work: every source here speaks a different dialect -- gnomAD wants
-``chrom-pos-ref-alt``, GI-DB wants a GRCh38 window, IndiGen wants an rsID or a
-gene symbol, PubMed wants the symbol and the protein change -- and a user types
-whichever one their last paper printed. Resolving that once, up front, is the
-difference between querying four databases and failing to parse one string four
-times.
+``chrom-pos-ref-alt``, Ensembl wants an rsID or a stable gene ID, IndiGen wants
+an rsID or a gene symbol, PubMed wants the symbol and the protein change -- and
+a user types whichever one their last paper printed. Resolving that once, up
+front, is the difference between querying four databases and failing to parse
+one string four times.
+
+The India-sampled side is CSIR IndiGen (the browser API, plus the Alu-insertion
+callset shipped with the repository). The global side is 1000 Genomes through
+the Ensembl REST API, with gnomAD as a secondary cross-reference. A gene is
+answered on both sides: Ensembl's overlap endpoint establishes which variants
+the global catalogue holds inside it, and the batch variation endpoint attaches
+live 1000 Genomes frequencies to the ones the Indian catalogue ranked highest.
 """
 
 from __future__ import annotations
@@ -28,16 +35,21 @@ from app.config import HEALTH_DEADLINE, SAFETY_NOTE, VCF_FILE_PATH
 from app.sources import (
     csir,
     ensembl,
-    genomeindia,
     gnomad,
     indigen,
     mygene,
     pubmed,
     recoder,
 )
-from app.sources.base import SourceResult, not_applicable
+from app.sources.base import Frequency, SourceResult, not_applicable
 
 MAX_VARIANTS_IN_RESPONSE = 200
+
+#: How many of a gene's ranked variants are cross-referenced live against 1000
+#: Genomes. The ranking is by India-vs-Europe gap, so the shortlist is exactly
+#: the set a reader is shown; fetching the whole catalogue would cost hundreds
+#: of requests to annotate rows nobody sees.
+MAX_LIVE_GENE_VARIANTS = 60
 
 
 def classify(query: str) -> str:
@@ -61,9 +73,8 @@ def _variant_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResul
     if not indigen_term and nq.chrom and nq.pos and nq.ref and nq.alt:
         indigen_term = f"chr{nq.chrom}:{nq.pos}:{nq.ref}:{nq.alt}"
 
-    # These are independent and all of them are slow network calls. Running them
-    # concurrently is what keeps a cold query inside a demo's patience; GI-DB
-    # alone needs coordinates, so it waits for the rest.
+    # These are independent and all of them are slow network calls. Running
+    # them concurrently is what keeps a cold query inside a demo's patience.
     with ThreadPoolExecutor(max_workers=4) as pool:
         f_ens = pool.submit(ensembl.variant, rsid) if rsid else None
         f_gno = pool.submit(gnomad.variant, rsid or "",
@@ -127,7 +138,6 @@ def _variant_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResul
                 retry.data["resolved_from_ambiguous_rsid"] = True
                 sources["gnomad"] = retry
 
-    sources["genomeindia"] = genomeindia.by_rsid(rsid or nq.canonical, chrom, pos)
     # The CSIR callset holds Alu insertions only, so for an SNV it reports n/a
     # rather than absent -- and reports a neighbouring insertion where there is
     # one, because a common MEI beside the queried site is a real confounder
@@ -152,17 +162,16 @@ def _variant_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResul
 
 
 def _region_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResult]:
-    region = nq.region or nq.canonical
     return {
-        "genomeindia": genomeindia.by_location(region),
         "csir_alu": csir.by_region(nq.chrom, nq.start, nq.end),
         "indigen": not_applicable(
             indigen.SOURCE,
             "the IndiGen browser API takes an rsID, a gene symbol or a single "
             "chr:pos:ref:alt variant, not a range"),
         "1000genomes": not_applicable(
-            ensembl.SOURCE, "no region-level allele-frequency endpoint; "
-                            "re-query individual rsIDs"),
+            ensembl.SOURCE,
+            "the Ensembl overlap endpoint is keyed on a stable gene ID; query "
+            "a gene symbol for the catalogue, or an rsID for frequencies"),
         "gnomad": not_applicable(
             gnomad.SOURCE, "no region-level allele-frequency endpoint; "
                            "re-query individual rsIDs"),
@@ -172,31 +181,40 @@ def _region_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResult
 def _gene_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResult]:
     symbol = nq.gene_symbol or nq.canonical
     sources: dict[str, SourceResult] = {}
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=3) as pool:
         f_eg = pool.submit(ensembl.gene, symbol)
-        f_gi = pool.submit(genomeindia.by_gene, symbol)
         f_in = pool.submit(indigen.query, symbol)
         # MyGene already supplied GRCh38 coordinates during normalisation, so
         # the mobile-element callset can be scanned across the whole gene body.
         f_cs = pool.submit(csir.by_region, nq.chrom, nq.start, nq.end)
         sources["ensembl_gene"] = f_eg.result()
-        sources["genomeindia"] = f_gi.result()
         sources["indigen"] = f_in.result()
         sources["csir_alu"] = f_cs.result()
-
-    sources["1000genomes"] = not_applicable(
-        ensembl.SOURCE,
-        "no gene-level allele-frequency endpoint; pick rsIDs from the Indian "
-        "catalogue above and re-query them individually")
-    sources["gnomad"] = not_applicable(
-        gnomad.SOURCE,
-        "no gene-level allele-frequency endpoint; re-query individual rsIDs")
 
     # Ensembl's coordinates are authoritative where MyGene had none.
     eg = sources["ensembl_gene"]
     if eg.status == "ok" and not nq.start:
         nq.chrom = nq.chrom or eg.data.get("chrom")
         nq.start, nq.end = eg.data.get("start"), eg.data.get("end")
+
+    # The global side of a gene. /overlap/id needs the stable gene ID, which is
+    # exactly what the lookup above just resolved; without it there is nothing
+    # to ask, and saying so is not the same as saying the gene has no global
+    # data.
+    ensembl_gene_id = eg.data.get("ensembl_id") if eg.status == "ok" else None
+    if ensembl_gene_id:
+        sources["1000genomes"] = ensembl.gene_variations(
+            str(ensembl_gene_id), symbol)
+    else:
+        sources["1000genomes"] = not_applicable(
+            ensembl.SOURCE,
+            f"the Ensembl overlap endpoint is keyed on a stable gene ID and "
+            f"'{symbol}' did not resolve to one")
+
+    sources["gnomad"] = not_applicable(
+        gnomad.SOURCE,
+        "no gene-level allele-frequency endpoint; the per-variant rows below "
+        "are cross-referenced against 1000 Genomes instead")
     return sources
 
 
@@ -218,6 +236,92 @@ def _lead_variant_sources(lead: dict[str, Any]) -> dict[str, dict[str, Any]]:
         f_gno = pool.submit(gnomad.variant, rsid, variant_id=variant_id)
         return {"1000genomes": f_ens.result().as_dict(),
                 "gnomad": f_gno.result().as_dict()}
+
+
+#: The 1000 Genomes rows a gene's comparison table reads, and the key each is
+#: written under on the scan record.
+_GENE_XREF_POPS = (("ALL", "af_1000g_all"), ("EUR", "af_1000g_eur"),
+                   ("SAS", "af_1000g_sas"))
+
+
+def _allele_frequency(freqs: list[Frequency], population: str,
+                      alt: str) -> float | None:
+    """`alt`'s frequency in one 1000 Genomes population, or None if unknown.
+
+    Ensembl lists only the alleles a population actually carries. When the ones
+    it does list already account for the whole cohort, the ALT was observed
+    zero times there -- which is a measurement, not a gap. Anything else stays
+    None rather than being rounded down to a zero nobody measured.
+    """
+    rows = [f for f in freqs if f.population == population and f.af is not None]
+    if not rows:
+        return None
+    for f in rows:
+        if f.allele == alt:
+            return f.af
+    return 0.0 if sum(f.af or 0.0 for f in rows) >= 0.999 else None
+
+
+def _cross_reference_gene(scan: dict[str, Any],
+                          ensembl_src: SourceResult) -> dict[str, Any]:
+    """Attach live 1000 Genomes frequencies to the variants a gene scan ranked.
+
+    The scan ranks on the European figure annotated inside each IndiGen record,
+    which is what makes a whole gene affordable in one request. That annotation
+    is a static ANNOVAR column, though, and the rows a reader actually sees
+    deserve the live cohort. So the shortlist -- the ranked rows, the
+    protein-altering ones, the India-enriched ones and the lead -- is fetched
+    from Ensembl in one batch and written onto each record.
+
+    Only variants Ensembl places inside this gene are asked for, so the
+    ``/overlap/id`` catalogue and the frequencies always describe the same
+    locus. A variant the batch does not answer for keeps its annotated figure
+    and is left marked as not cross-referenced; nothing is invented.
+    """
+    shown: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for group in ("top_divergent", "protein_altering_divergent", "india_enriched"):
+        for row in scan.get(group) or []:
+            if id(row) not in seen:
+                seen.add(id(row))
+                shown.append(row)
+    lead = scan.get("lead_variant")
+    if lead is not None and id(lead) not in seen:
+        shown.append(lead)
+
+    in_ensembl = set(ensembl_src.data.get("rsids") or [])
+    wanted = [r["rsid"] for r in shown
+              if r.get("rsid") and (not in_ensembl or r["rsid"] in in_ensembl)]
+    if not wanted:
+        return {"n_cross_referenced": 0, "n_requested": 0}
+
+    fetched = ensembl.variants(wanted[:MAX_LIVE_GENE_VARIANTS])
+    n_done = 0
+    for row in shown:
+        freqs = fetched.get(str(row.get("rsid") or ""))
+        alt = str(row.get("alt") or "")
+        if not freqs or not alt:
+            row["cross_referenced_1000g"] = False
+            continue
+        values = {key: _allele_frequency(freqs, pop, alt)
+                  for pop, key in _GENE_XREF_POPS}
+        row.update(values)
+        row["cross_referenced_1000g"] = any(v is not None for v in values.values())
+        n_done += int(row["cross_referenced_1000g"])
+
+        # A live South Asian figure supersedes the annotated one, so the
+        # India-vs-diaspora warning is recomputed rather than left standing on
+        # a static column the live data has just contradicted.
+        india_af, live_sas = row.get("af_india"), values["af_1000g_sas"]
+        if india_af is not None and live_sas is not None:
+            check = gene_scan_mod.diaspora_check(
+                float(india_af), live_sas, "1000 Genomes SAS")
+            row["diaspora_check"] = check
+            if check is None:
+                row.pop("diaspora_check", None)
+
+    return {"n_cross_referenced": n_done,
+            "n_requested": len(wanted[:MAX_LIVE_GENE_VARIANTS])}
 
 
 def lookup(query: str, *, literature: bool = True,
@@ -253,7 +357,9 @@ def lookup(query: str, *, literature: bool = True,
     out["normalized"] = nq.as_dict()
 
     # Sources keep their full catalogue in memory so the scan sees everything;
-    # the response carries a sample, with the true count alongside it.
+    # the response carries a sample, with the true count alongside it. The
+    # Ensembl overlap list is identifiers only, and a large gene has tens of
+    # thousands, so it is counted rather than shipped.
     out["sources"] = {}
     for name, src in sources.items():
         payload = src.as_dict()
@@ -262,6 +368,10 @@ def lookup(query: str, *, literature: bool = True,
             payload["variants"] = variants[:MAX_VARIANTS_IN_RESPONSE]
             payload["variants_truncated"] = True
             payload["variants_total"] = len(variants)
+        rsids = payload.get("rsids")
+        if isinstance(rsids, list):
+            payload["rsids"] = rsids[:MAX_VARIANTS_IN_RESPONSE]
+            payload["rsids_total"] = len(rsids)
         out["sources"][name] = payload
 
     all_freqs = [f for s in sources.values() for f in s.frequencies]
@@ -276,19 +386,31 @@ def lookup(query: str, *, literature: bool = True,
 
     # A gene or region is answered per variant, never as a pooled frequency.
     if nq.kind in ("gene", "region"):
-        catalogue: list[dict[str, Any]] = []
-        for key in ("indigen", "genomeindia"):
-            found = sources.get(key)
-            if found and found.status == "ok":
-                catalogue.extend(found.data.get("variants") or [])
-        out["gene_scan"] = gene_scan_mod.scan(
-            catalogue, gene=nq.gene_symbol or nq.canonical)
-        out["assessment"]["gene_scan_note"] = (
-            f"{out['gene_scan']['n_variants_in_catalogue']} catalogued variants "
-            f"scanned; {out['gene_scan']['n_comparable_to_european']} had a "
-            f"European-ancestry frequency to compare against."
+        found = sources.get("indigen")
+        catalogue: list[dict[str, Any]] = (
+            list(found.data.get("variants") or [])
+            if found and found.status == "ok" else []
         )
-        lead = out["gene_scan"].get("lead_variant")
+        scan = gene_scan_mod.scan(catalogue, gene=nq.gene_symbol or nq.canonical)
+        out["gene_scan"] = scan
+
+        # The rows a reader sees, cross-referenced against live 1000 Genomes.
+        ens = sources.get("1000genomes")
+        xref = {"n_cross_referenced": 0, "n_requested": 0}
+        if ens is not None and ens.status == "ok":
+            xref = _cross_reference_gene(scan, ens)
+        scan["live_cross_reference"] = xref
+        if "1000genomes" in out["sources"]:
+            out["sources"]["1000genomes"].update(xref)
+
+        out["assessment"]["gene_scan_note"] = (
+            f"{scan['n_variants_in_catalogue']} catalogued variants scanned; "
+            f"{scan['n_comparable_to_european']} had a European-ancestry "
+            f"frequency to compare against, and {xref['n_cross_referenced']} "
+            f"of the ranked rows were cross-referenced live against 1000 "
+            f"Genomes."
+        )
+        lead = scan.get("lead_variant")
         if lead:
             out["lead_variant"] = {**lead, "sources": _lead_variant_sources(lead)}
 
@@ -306,7 +428,6 @@ def lookup(query: str, *, literature: bool = True,
 SOURCE_LABELS = {
     "1000genomes": "Ensembl REST",
     "gnomad": "gnomAD v4",
-    "genomeindia": "GenomeIndia (GI-DB)",
     "indigen": "IndiGen (CSIR-IGIB)",
     "csir_alu": "CSIR IndiGen mobile elements",
     "recoder": "Ensembl Variant Recoder",
@@ -320,7 +441,6 @@ SOURCE_LABELS = {
 _HEALTH_PROBES = (
     ("1000genomes", ensembl.health),
     ("gnomad", gnomad.health),
-    ("genomeindia", genomeindia.health),
     ("indigen", indigen.health),
     ("csir_alu", csir.health),
     ("recoder", recoder.health),
@@ -338,7 +458,7 @@ NON_COHORT_HEALTH_KEYS = frozenset({"pubmed", "recoder", "mygene"})
 #: Keys whose cohorts were sampled in India. Matching on the key rather than on
 #: a substring of the label means a reworded label cannot silently make the
 #: service believe no India-sampled source exists.
-_INDIA_KEYS = frozenset({"genomeindia", "indigen", "csir_alu"})
+_INDIA_KEYS = frozenset({"indigen", "csir_alu"})
 
 
 def health() -> dict[str, Any]:

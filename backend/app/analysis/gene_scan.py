@@ -69,6 +69,26 @@ DIASPORA_CHECK_ABS = 0.10
 DIASPORA_CHECK_FOLD = 3.0
 
 
+def diaspora_check(india_af: float, proxy_af: float | None,
+                   source: str = "South Asian diaspora") -> str | None:
+    """A warning when India-sampled and diaspora figures disagree implausibly.
+
+    The two are not the same population, but for a common variant they rarely
+    sit threefold and ten points apart; when they do, a calling artefact in one
+    record is likelier than biology. Returns None when they agree well enough
+    to say nothing.
+    """
+    if proxy_af is None:
+        return None
+    if abs(india_af - proxy_af) < DIASPORA_CHECK_ABS:
+        return None
+    if max(map(abs, log2_fold_changes(india_af, proxy_af))) \
+            < math.log2(DIASPORA_CHECK_FOLD):
+        return None
+    return (f"India-sampled {india_af:.1%} vs {source} {proxy_af:.1%}, "
+            f"verify before relying on it")
+
+
 def _maf(af: float | None) -> float | None:
     if af is None:
         return None
@@ -230,13 +250,9 @@ def scan(variants: list[dict[str, Any]], *, gene: str | None = None,
             "notable": False,
         }
 
-        proxy_af = v.get("af_sas_proxy_annotated")
-        if proxy_af is not None and abs(india_af - proxy_af) >= DIASPORA_CHECK_ABS \
-                and max(map(abs, log2_fold_changes(india_af, proxy_af))) \
-                >= math.log2(DIASPORA_CHECK_FOLD):
-            entry["diaspora_check"] = (
-                f"India-sampled {india_af:.1%} vs South Asian diaspora "
-                f"{proxy_af:.1%}, verify before relying on it")
+        check = diaspora_check(india_af, v.get("af_sas_proxy_annotated"))
+        if check:
+            entry["diaspora_check"] = check
 
         if eur_af is not None and eur is not None \
                 and max(india, eur) >= MIN_MAF_FOR_COMPARISON:
@@ -317,9 +333,10 @@ def scan(variants: list[dict[str, Any]], *, gene: str | None = None,
             "notable_abs_log2_fold_change": NOTABLE_LOG2FC,
         },
         "caveat": (
-            "European frequencies here are gnomAD/1000G annotations carried "
-            "inside the IndiGen records, not values fetched live. Re-query any "
-            "variant of interest by its rsID to run the full live "
-            "cross-reference against GenomeIndia, gnomAD and 1000 Genomes."
+            "The European column starts as the gnomAD/1000G annotation carried "
+            "inside each IndiGen record. The ranked rows are then cross-"
+            "referenced live against 1000 Genomes through the Ensembl REST API, "
+            "and a row that carries a live figure says so. Re-query any variant "
+            "by its rsID for the full per-variant comparison."
         ),
     }

@@ -10,7 +10,11 @@ from typing import Any
 
 from app.sources.base import SourceResult
 
-INDIA_SOURCES = ("genomeindia", "indigen", "indigen_vcf")
+#: India-sampled resources that can answer an allele-frequency question. The
+#: CSIR Alu callset is India-sampled too, but it holds structural variants only
+#: and is deliberately left out: "absent from a mobile-element callset" must
+#: never be allowed to stand in for "absent from Indian data".
+INDIA_SOURCES = ("indigen", "indigen_vcf")
 GLOBAL_SOURCES = ("1000genomes", "gnomad")
 
 

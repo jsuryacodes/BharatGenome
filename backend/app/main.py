@@ -23,9 +23,10 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 DESCRIPTION = f"""
 Population-aware lookup for variants, genes and regions: cross-references
-**global** reference panels (1000 Genomes via Ensembl, gnomAD v4) against
-**India-sampled** resources (GenomeIndia GI-DB, CSIR IndiGen, and the CSIR
-IndiGen mobile-element callset), reports a representation / transferability
+**global** reference panels (1000 Genomes via the Ensembl REST API, with
+gnomAD v4 as a secondary cross-reference) against **India-sampled** resources
+(CSIR IndiGen and the CSIR IndiGen mobile-element callset), reports a
+representation / transferability
 assessment, surfaces relevant open-access literature from PubMed, and assembles
 the whole thing into a citable research report.
 

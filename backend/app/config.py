@@ -51,7 +51,6 @@ CSIR_POSITION_SLOP_BP = int(os.getenv("TS_CSIR_SLOP", "50"))
 # --- upstream endpoints ------------------------------------------------------
 ENSEMBL_BASE = "https://rest.ensembl.org"
 GNOMAD_API = "https://gnomad.broadinstitute.org/api"
-GIDB_QUERY_URL = "https://gidb.igib.res.in/api/query.php"
 INDIGEN_QUERY_URL = "https://clingen.igib.res.in/indigen/data.php"
 EUTILS_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 MYGENE_API = "https://mygene.info/v3"
@@ -99,18 +98,12 @@ USER_AGENT = "TeachsurgeBharatGenome/1.0 (research prototype; PS-H03)"
 # per minute here, with headroom. Getting the unit wrong throttles the service
 # into a stall that looks like a slow network rather than like a bug.
 RATE_LIMITS = {
-    "gidb.igib.res.in": 30,            # documented as 30 requests/minute
     "eutils.ncbi.nlm.nih.gov": 150,    # 3 req/s without a key = 180/min
     "rest.ensembl.org": 500,           # 15 req/s = 900/min
     "gnomad.broadinstitute.org": 100,
     "clingen.igib.res.in": 60,         # undocumented; deliberately polite
     "mygene.info": 600,                # documented as generous; still bounded
 }
-
-# --- GI-DB documented constraints -------------------------------------------
-GIDB_MAX_GENES = 5
-GIDB_MAX_LOCATIONS = 20
-GIDB_MAX_REGION_BP = 100_000
 
 # --- cohort metadata (used in the write-up and in evidence strings) ----------
 class Cohort(TypedDict):
@@ -122,14 +115,6 @@ class Cohort(TypedDict):
 
 
 COHORTS: dict[str, Cohort] = {
-    "genomeindia": {
-        "name": "GenomeIndia (GI-DB)",
-        "n_genomes": 9768,
-        "sampled_in_india": True,
-        "description": "9,768 whole genomes across 83 ethnolinguistic and "
-                       "biogeographic Indian populations (DBT GenomeIndia, 2025).",
-        "assembly": "GRCh38",
-    },
     "indigen": {
         "name": "IndiGen (CSIR)",
         "n_genomes": 1029,

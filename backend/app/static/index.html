@@ -155,7 +155,7 @@
 
   <footer>
     <b>Research aid only.</b> Built on already-open, de-identified, aggregate public
-    resources (GenomeIndia GI-DB, CSIR IndiGen, 1000 Genomes, gnomAD v4, PubMed).
+    resources (CSIR IndiGen, 1000 Genomes via Ensembl, gnomAD v4, PubMed).
     Not a clinical or diagnostic tool. Produces no individual disease-risk
     prediction for any person. All coordinates GRCh38/hg38.
   </footer>
@@ -191,7 +191,7 @@ async function run(query){
   btn.disabled = true;
   out.innerHTML = `<div class="card"><div class="msg">
       <div class="spinner"></div>
-      querying 1000 Genomes, gnomAD, GenomeIndia, IndiGen and PubMed…
+      querying 1000 Genomes, gnomAD, IndiGen and PubMed…
       <div style="font-size:12.5px;margin-top:7px">first run for a new query can take 5–15s</div>
     </div></div>`;
 
@@ -234,7 +234,7 @@ function render(d){
 
   // ---- frequency comparison ------------------------------------------------
   const bars = [
-    ['India-sampled', 'GenomeIndia / IndiGen', fc.india_sampled_maf, 'var(--india)', fc.india_allele_number],
+    ['India-sampled', 'CSIR IndiGen', fc.india_sampled_maf, 'var(--india)', fc.india_allele_number],
     ['Diaspora proxy', '1000G / gnomAD SAS',   fc.diaspora_proxy_maf, 'var(--proxy)', fc.proxy_allele_number],
     ['European ancestry', 'EUR / NFE',         fc.european_ancestry_maf, 'var(--europe)', fc.european_allele_number],
     ['Global panel', fc.global_maf_basis || '', fc.global_maf, 'var(--global)', null]
