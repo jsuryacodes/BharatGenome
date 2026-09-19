@@ -151,9 +151,16 @@ function checkStructure(pdf, label) {
   const pages = pdf.match(/\/Type \/Page\b/g).length;
   assert.equal(pages, count, `${label}: /Count matches page objects`);
 
+  let streams = 0;
   for (const [, len, body] of pdf.matchAll(/<< \/Length (\d+) >>\nstream\n([\s\S]*?)\nendstream/g)) {
     assert.equal(body.length, Number(len), `${label}: stream /Length is right`);
+    // Every page carries the house chrome, and carries it under the body.
+    assert.equal((body.match(/\bre S\b/g) ?? []).length, 2, `${label}: double frame`);
+    assert.ok(/Tm \(BharatGenome\) Tj/.test(body), `${label}: watermark`);
+    assert.ok(body.indexOf("(BharatGenome) Tj") < body.indexOf("Q\n"), `${label}: chrome is behind the body`);
+    streams++;
   }
+  assert.equal(streams, count, `${label}: one content stream a page`);
   return { size, count };
 }
 

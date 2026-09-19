@@ -236,12 +236,52 @@ function serialize(pages: string[], title: string): string {
   return pdf;
 }
 
+/* ------------------------------------------------------------- page chrome */
+
+const BRAND = "BharatGenome";
+const MARK_SIZE = 52;
+const MARK_GRAY = 0.9; // light enough to read body text straight through
+const BORDER = 24; // frame inset from the trim edge — outside the footer at 44
+
+/**
+ * The frame and watermark every BharatGenome PDF carries, on every page, so a
+ * page printed or forwarded on its own is still recognisably ours.
+ *
+ * Emitted before the page body and wrapped in q/Q: the mark sits under the
+ * text, and the graphics state is handed back exactly as the body expects it.
+ */
+function chrome(): string {
+  const inner = BORDER + 4.5;
+  const rect = (i: number) =>
+    `${i} ${i} ${(PAGE_W - i * 2).toFixed(2)} ${(PAGE_H - i * 2).toFixed(2)} re S`;
+
+  const w = [...BRAND].reduce((sum, c) => sum + charEm(c), 0) * 1.06 * MARK_SIZE;
+  const d = Math.SQRT1_2; // cos 45deg === sin 45deg
+  const cap = MARK_SIZE * 0.72;
+  // Rotate 45deg about the page centre, then step back half the string along
+  // the baseline and half the cap height along its normal, so the mark is
+  // centred on the page rather than starting there.
+  const tx = PAGE_W / 2 - (w / 2 - cap / 2) * d;
+  const ty = PAGE_H / 2 - (w / 2 + cap / 2) * d;
+
+  return [
+    "q",
+    `0.72 G 0.9 w ${rect(BORDER)}`,
+    `0.88 G 0.4 w ${rect(inner)}`,
+    `BT ${MARK_GRAY} g /F2 ${MARK_SIZE} Tf ` +
+      `${d.toFixed(4)} ${d.toFixed(4)} -${d.toFixed(4)} ${d.toFixed(4)} ` +
+      `${tx.toFixed(2)} ${ty.toFixed(2)} Tm (${BRAND}) Tj ET`,
+    "Q",
+  ].join("\n");
+}
+
 /** Renders a report to PDF bytes (as a single-byte-per-char string). */
 export function renderPdf(lines: Line[], title: string): string {
   const pages = paginate(lines);
+  const frame = chrome();
   const stamped = pages.map(
     (content, i) =>
-      `${content}\nBT 0.55 g /F1 7.5 Tf ${MARGIN} ${(MARGIN - 10).toFixed(2)} Td ` +
+      `${frame}\n${content}\nBT 0.55 g /F1 7.5 Tf ${MARGIN} ${(MARGIN - 10).toFixed(2)} Td ` +
       `(${esc(ascii(title))} - page ${i + 1} of ${pages.length}) Tj ET`,
   );
   return serialize(stamped, title);
