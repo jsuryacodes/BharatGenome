@@ -17,14 +17,16 @@ panels, it answers two separable questions:
 Allele-direction handling
 -------------------------
 Sources disagree on which allele they report: Ensembl gives a row per allele,
-gnomAD reports the ALT allele, and GI-DB documents ``freq`` as a *minor* allele
-frequency. Comparing an ALT frequency of 0.95 against a MAF of 0.05 would
-manufacture a 19-fold "divergence" out of a bookkeeping difference. Everything
+gnomAD reports the ALT allele, and IndiGen's ANNOVAR columns mix ALT and minor
+allele frequencies. Comparing an ALT frequency of 0.95 against a MAF of 0.05
+would manufacture a 19-fold "divergence" out of a bookkeeping difference. All
 is therefore folded to MAF -- ``min(af, 1 - af)`` -- before any comparison, and
 the fold changes below are MAF fold changes.
 
-A separate, deliberately conservative check ``allele_direction_ambiguous``
-fires when any frequency sits near 0.5, where folding cannot disambiguate.
+A separate check ``allele_direction_ambiguous`` fires where folding genuinely
+cannot disambiguate: a frequency near 0.5 on a row whose source did not name
+the allele it belongs to. Every source read here does name it, so in practice
+the flag marks a real gap rather than every common variant.
 
 This is a research heuristic over aggregate public data. It is not a clinical
 instrument and it produces no prediction about any individual.
@@ -100,10 +102,10 @@ def _weighted_maf(freqs: list[Frequency]) -> tuple[float | None, int | None, lis
 def cohort_basis(coverage: dict[str, Any]) -> str:
     """One sentence naming the cohorts actually behind the numbers.
 
-    "GenomeIndia unavailable" tells a reader what is missing. It does not tell
-    them what the figure they are looking at is built on, which is the thing
-    they need in order to weigh it. With GI-DB offline an assessment rests on
-    IndiGen's 1,029 genomes rather than the 10,797 both together would give,
+    "IndiGen unavailable" tells a reader what is missing. It does not tell them
+    what the figure they are looking at is built on, which is the thing they
+    need in order to weigh it. An assessment resting on IndiGen's 1,029
+    India-sampled genomes is a different object from one resting on nothing,
     and that belongs on screen rather than in a footnote.
     """
     def describe(keys: list[str]) -> list[str]:
@@ -332,10 +334,13 @@ def assess(
             "frequency as provisional."
         )
 
-    # Deliberately conservative: near 0.5, folding to MAF cannot tell us which
-    # allele each source meant, so we say so instead of reporting a fold change
-    # we cannot defend.
-    ambiguous = any(f.af is not None and 0.4 < f.af < 0.6
+    # Near 0.5, folding to MAF cannot tell which allele a source meant -- but
+    # only for a source that did not say. Every resource still read here names
+    # the allele behind each frequency, so the flag fires on an *unlabelled*
+    # row near 0.5 rather than on any common variant. Raising it whenever some
+    # population sits at 45% would mark the best-studied sites in the genome as
+    # unreadable, which is a warning nobody can act on.
+    ambiguous = any(f.af is not None and 0.4 < f.af < 0.6 and not f.allele
                     for f in india + eur + proxy)
     if ambiguous:
         evidence.append(

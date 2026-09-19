@@ -4,7 +4,7 @@ A researcher types what their last paper printed. That is an rsID sometimes, and
 the rest of the time it is ``NM_000769.4:c.430C>T``, ``CYP2C9:c.430C>T``,
 ``10-94942290-C-T``, ``NC_000010.11:g.94942290C>T`` or an SPDI. Every downstream
 source here speaks exactly one of those dialects: gnomAD wants
-``chrom-pos-ref-alt``, GI-DB wants a GRCh38 window, IndiGen wants an rsID or
+``chrom-pos-ref-alt``, Ensembl wants an rsID, IndiGen wants an rsID or
 ``chr:pos:ref:alt``, PubMed wants the gene symbol and the star allele.
 
 The Variant Recoder is the one endpoint that converts between all of them::

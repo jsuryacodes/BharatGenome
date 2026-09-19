@@ -37,8 +37,9 @@ LOOKUP = {
     "sources": {
         "indigen": {"source": "IndiGen (CSIR-IGIB)", "status": "ok",
                     "reason": None, "caveat": "1,029 Indian genomes."},
-        "genomeindia": {"source": "GenomeIndia (GI-DB)", "status": "unavailable",
-                        "reason": "GI-DB upstream database is down",
+        "indigen_vcf": {"source": "IndiGenomes local VCF",
+                        "status": "unavailable",
+                        "reason": "IndiGenomes local VCF is not configured",
                         "caveat": None},
         "gnomad": {"source": "gnomAD v4", "status": "ok", "reason": None,
                    "caveat": None},
@@ -54,9 +55,9 @@ LOOKUP = {
     "coverage": {
         "verdict": "COMPARABLE - present in both.",
         "india_queried": True, "india_sources_ok": ["indigen"],
-        "india_sources_absent": [], "india_sources_failed": ["genomeindia"],
+        "india_sources_absent": [], "india_sources_failed": ["indigen_vcf"],
         "global_sources_ok": ["gnomad"], "global_sources_absent": [],
-        "sources_failed": ["genomeindia"], "sources_not_applicable": [],
+        "sources_failed": ["indigen_vcf"], "sources_not_applicable": [],
         "status_detail": {}, "failure_notice": "Treat as unknown.",
     },
     "assessment": {
@@ -139,8 +140,8 @@ def test_markdown_says_why_a_section_is_missing(built):
 
 def test_unavailable_source_is_never_shown_as_evidence(built):
     rows = {r["key"]: r for r in built["data"]["sources"]}
-    assert rows["genomeindia"]["status"] == "unavailable"
-    assert rows["genomeindia"]["is_evidence"] is False
+    assert rows["indigen_vcf"]["status"] == "unavailable"
+    assert rows["indigen_vcf"]["is_evidence"] is False
     assert rows["indigen"]["is_evidence"] is True
 
 
@@ -151,7 +152,7 @@ def test_india_sampled_sources_are_listed_first(built):
 
 def test_limitations_name_the_source_that_failed_in_this_run(built):
     joined = " ".join(built["limitations"])
-    assert "genomeindia" in joined
+    assert "indigen_vcf" in joined
     assert "never as absence" in joined
 
 
@@ -160,7 +161,7 @@ def test_markdown_carries_the_numbers_and_the_citation(built):
     assert "0.0310" in md                      # India-sampled AF
     assert "0.1310" in md                      # European AF
     assert "PMID [12345678]" in md
-    assert "GI-DB upstream database is down" in md
+    assert "IndiGenomes local VCF is not configured" in md
     assert "**yes**" in md                     # the India-sampled row is marked
 
 
@@ -192,7 +193,7 @@ def test_summariser_payload_carries_the_computed_figures(monkeypatch):
         "india_sampled_maf"] == 0.031
     # The coverage states must travel with the numbers, or the model cannot
     # tell "absent" from "could not be queried".
-    assert payload["source_states"]["genomeindia"]["status"] == "unavailable"
+    assert payload["source_states"]["indigen_vcf"]["status"] == "unavailable"
 
 
 def test_literature_payload_includes_open_access_methods(monkeypatch):

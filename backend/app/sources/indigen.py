@@ -26,7 +26,7 @@ from collections.abc import Callable
 from typing import Any
 
 from app.config import COHORTS, HEALTH_TIMEOUT, INDIGEN_QUERY_URL, VCF_FILE_PATH
-from app.core import cache
+from app.core import breaker, cache
 from app.core.http import json_body, looks_like_server_crash, request
 from app.sources.base import Frequency, SourceResult, absent, unavailable
 
@@ -34,6 +34,14 @@ SOURCE = "IndiGen (CSIR-IGIB)"
 _COHORT = COHORTS["indigen"]
 _HEADERS = {"Content-Type": "application/json",
             "Referer": "https://clingen.igib.res.in/indigen/"}
+
+#: IndiGen is the only India-sampled allele-frequency source, and it is a
+#: PHP-backed service that can stop answering for a whole session. Re-paying
+#: the full retry-and-backoff cost on every query while it is down is what
+#: turns a cold lookup into a stall. The breaker changes how fast the outage is
+#: reported, never what is reported: a short-circuited call is still
+#: ``unavailable``, which is not evidence of absence.
+_BREAKER = "indigen"
 
 _MIN_PLAUSIBLE_VCF_VARIANTS = 100_000  # the SNV callset holds ~55.9M
 
@@ -150,18 +158,30 @@ def query(term: str, max_records: int = 5000) -> SourceResult:
     rows = cache.get(key)
 
     if rows is None:
+        if breaker.is_open(_BREAKER):
+            prior = breaker.last_reason(_BREAKER) or "repeated failures"
+            return unavailable(
+                SOURCE, f"IndiGen skipped: {prior} (retrying in "
+                        f"{breaker.cooldown_remaining(_BREAKER)}s)")
+
         r = request("POST", INDIGEN_QUERY_URL, json={"Name": term}, headers=_HEADERS)
         if r is None:
+            breaker.record_failure(_BREAKER, "IndiGen API unreachable")
             return unavailable(SOURCE, "IndiGen API unreachable")
         crash = looks_like_server_crash(r)
         if crash:
+            breaker.record_failure(_BREAKER, f"IndiGen {crash}")
             return unavailable(SOURCE, f"IndiGen {crash}")
         payload = json_body(r)
         if payload is None:
+            breaker.record_failure(_BREAKER, "IndiGen returned a non-JSON body")
             return unavailable(SOURCE, "IndiGen returned a non-JSON body")
         rows = payload.get("mydata")
         if rows is None:
+            breaker.record_failure(_BREAKER,
+                                   "IndiGen response had no 'mydata' field")
             return unavailable(SOURCE, "IndiGen response had no 'mydata' field")
+        breaker.record_success(_BREAKER)
         rows = rows[:max_records]
         cache.put(key, rows)
 

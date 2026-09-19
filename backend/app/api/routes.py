@@ -15,7 +15,7 @@ from app.llm import client as llm_client
 from app.report import builder as report_builder
 from app.report import render as report_render
 from app.schemas import HealthResponse, LookupResponse
-from app.sources import csir, genomeindia, pubmed
+from app.sources import csir, pubmed
 
 router = APIRouter()
 
@@ -109,10 +109,17 @@ def literature(
 
 @router.get("/region", tags=["query"])
 def region(
-    q: str = Query(..., description="chrN:start-end, at most 100 kb (GI-DB limit)"),
+    q: str = Query(..., description="chrN:start-end in GRCh38"),
 ) -> dict[str, Any]:
-    """GenomeIndia variant catalogue for a genomic window."""
-    return genomeindia.by_location(q).as_dict()
+    """The India-sampled mobile-element callset across a genomic window.
+
+    The IndiGen browser API and the Ensembl variation endpoint are both keyed
+    on an identifier rather than a range, so a window is answered by the one
+    India-sampled resource this service can scan positionally: the CSIR Alu
+    callset. For allele frequencies, query a gene symbol or an rsID.
+    """
+    nq = normalize_mod.normalize(q)
+    return csir.by_region(nq.chrom, nq.start, nq.end).as_dict()
 
 
 @router.get("/report", tags=["report"], response_model=None)

@@ -2,8 +2,8 @@
 
 Regenerate with `python -m cli.examples`. Full JSON for each is in `results/`.
 
-All frequencies are MAF. "India" is India-sampled data (IndiGen; GenomeIndia was
-offline when these were produced). "Europe" is 1000 Genomes EUR / gnomAD NFE.
+All frequencies are MAF. "India" is India-sampled data (CSIR IndiGen).
+"Europe" is 1000 Genomes EUR / gnomAD NFE.
 "Proxy error" is how far the diaspora South-Asian proxy sits from the
 India-sampled value.
 
@@ -51,12 +51,10 @@ rather than a pooled score.
 
 ## Caveats specific to this run
 
-- **GenomeIndia GI-DB was offline** (its MongoDB backend was refusing
-  connections) for every query in this table. The India-sampled column therefore
-  rests on IndiGen's 1,029 genomes alone. When GI-DB recovers, these should be
-  re-run against its 9,768 genomes; the numbers will move and some labels may
-  change. The tool reported this as `unavailable` throughout and never counted
-  it as evidence.
+- **The India-sampled column rests on IndiGen's 1,029 genomes**, the only
+  India-sampled allele-frequency resource this tool reads. That is a real
+  constraint on precision, and it is stated on every result rather than left
+  to a footnote.
 - **These are point estimates with no confidence intervals.** A 1,029-genome
   cohort gives roughly ±1% precision on a 3% frequency. The fold changes above
   are directionally sound; the second decimal place is not.

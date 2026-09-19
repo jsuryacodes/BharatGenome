@@ -111,10 +111,35 @@ export interface AlleleProfile {
   rows: PopulationFrequency[];
 }
 
+/**
+ * One named population on one side of the comparison, and its state.
+ *
+ * Three yes/no cells said that evidence existed without ever saying *for
+ * whom*. These rows are what the population-context panel needs in order to
+ * name the Indian cohorts and the global regions that answered — and the ones
+ * that did not.
+ */
+export interface PopulationCoverage {
+  label: string;
+  source: string;
+  scope: "indian" | "diaspora" | "global" | "continental";
+  /** Sampled inside India, as opposed to a South Asian diaspora cohort. */
+  sampled_in_india: boolean;
+  /** 0–1. Null when the population was named but reported no frequency. */
+  frequency: number | null;
+  sample_size: number | null;
+  status: ProviderStatus;
+  note: string | null;
+}
+
 export interface CoverageComparison {
   indian_data_available: boolean;
   global_data_available: boolean;
   comparable: boolean;
+  /** India-sampled cohorts behind the Indian column. */
+  indian_populations: PopulationCoverage[];
+  /** Global, continental and diaspora groups behind the reference column. */
+  global_populations: PopulationCoverage[];
   notes: string[];
 }
 
@@ -211,7 +236,7 @@ export interface HealthResponse {
 }
 
 export interface HealthCheck {
-  /** Stable source key (genomeindia, indigen, 1000genomes, gnomad, pubmed, ...). */
+  /** Stable source key (indigen, 1000genomes, gnomad, csir_alu, pubmed, ...). */
   key: string;
   /** Display label; may carry the failure reason appended to it. */
   source: string;

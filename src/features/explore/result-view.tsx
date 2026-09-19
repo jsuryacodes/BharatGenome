@@ -4,8 +4,10 @@ import { LiteratureList } from "@/features/literature/literature-list";
 import { ComparisonPanel } from "@/features/population-comparison/comparison-panel";
 import type {
   AnalyzeResponse,
+  CoverageComparison,
   EvidenceAssessment,
   GenomicIdentity,
+  PopulationCoverage,
 } from "@/lib/types";
 import { ReportPanel } from "./report-panel";
 import { StatusBadge } from "./status";
@@ -91,6 +93,153 @@ function ConfidenceMeter({ assessment }: { assessment: EvidenceAssessment }) {
 
 function pct(value: number | null) {
   return value === null ? "n/a" : `${(value * 100).toFixed(1)}%`;
+}
+
+const SCOPE_LABEL: Record<PopulationCoverage["scope"], string> = {
+  indian: "sampled in India",
+  diaspora: "diaspora proxy",
+  global: "cohort-wide",
+  continental: "continental group",
+};
+
+/**
+ * One population row in the population-context panel.
+ *
+ * The frequency is the point of the row, so it is the thing that reads
+ * largest; where a population was named but reported nothing, the cell says
+ * why instead of showing a zero nobody measured.
+ */
+function PopulationRow({ pop }: { pop: PopulationCoverage }) {
+  const answered = pop.status === "ok" && pop.frequency !== null;
+  return (
+    <li className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-border py-2 last:border-0 last:pb-0">
+      <span className="min-w-0">
+        <span className="text-sm font-medium">{pop.label}</span>
+        <span className="block text-xs text-muted">
+          {pop.source} · {SCOPE_LABEL[pop.scope]}
+          {pop.sample_size !== null &&
+            ` · ${pop.sample_size.toLocaleString()} genomes`}
+        </span>
+      </span>
+      {answered ? (
+        <span className="font-mono text-sm font-semibold tabular-nums">
+          {pct(pop.frequency)}
+        </span>
+      ) : (
+        <Badge tone="warn">
+          {pop.status === "no_data" ? "not reported" : "no data"}
+        </Badge>
+      )}
+    </li>
+  );
+}
+
+/**
+ * Which populations each side of the comparison actually rests on.
+ *
+ * The panel used to be three yes/no cells. They were accurate and nearly
+ * useless: "Comparable — No" told a reader that something was missing without
+ * ever saying what, and a reader who wanted to know which Indian cohort or
+ * which world region was behind a number had nowhere to look. The verdict
+ * stays, because it is the honest headline, but the cohorts and regions behind
+ * it are now named underneath it.
+ */
+function PopulationContext({ coverage }: { coverage: CoverageComparison }) {
+  const indian = coverage.indian_populations;
+  const global = coverage.global_populations;
+  const diaspora = global.filter((p) => p.scope === "diaspora");
+  const rest = global.filter((p) => p.scope !== "diaspora");
+
+  return (
+    <Card>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Stat
+          label="Indian evidence"
+          value={coverage.indian_data_available ? "Available" : "Missing"}
+          hint={
+            indian.length
+              ? `${indian.length} India-sampled ${indian.length === 1 ? "cohort" : "cohorts"}`
+              : "no India-sampled cohort answered"
+          }
+        />
+        <Stat
+          label="Global evidence"
+          value={coverage.global_data_available ? "Available" : "Missing"}
+          hint={
+            global.length
+              ? `${global.length} ${global.length === 1 ? "population" : "populations"}, ${diaspora.length} diaspora`
+              : "no global population answered"
+          }
+        />
+        <Stat
+          label="Comparable"
+          value={coverage.comparable ? "Yes" : "No"}
+          hint="both sides present, same allele"
+        />
+      </div>
+
+      {(indian.length > 0 || global.length > 0) && (
+        <div className="mt-5 grid gap-5 border-t border-border pt-5 md:grid-cols-2">
+          <div>
+            <h4 className="flex items-center gap-2 text-sm font-semibold">
+              India
+              <Badge tone="indian">sampled in India</Badge>
+            </h4>
+            {indian.length > 0 ? (
+              <ul className="mt-2">
+                {indian.map((p) => (
+                  <PopulationRow key={`${p.source}-${p.label}`} pop={p} />
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-muted">
+                No India-sampled cohort reported this allele.
+              </p>
+            )}
+            {diaspora.length > 0 && (
+              <>
+                <p className="mt-4 text-xs font-medium uppercase tracking-wide text-muted">
+                  South Asian, sampled elsewhere
+                </p>
+                <ul className="mt-1">
+                  {diaspora.map((p) => (
+                    <PopulationRow key={`${p.source}-${p.label}`} pop={p} />
+                  ))}
+                </ul>
+                <p className="mt-2 text-xs leading-relaxed text-muted">
+                  These are the cohorts global panels label &ldquo;South
+                  Asian&rdquo;. None was sampled inside India, so they are a
+                  proxy — shown here precisely so the distance between the two
+                  is visible rather than assumed away.
+                </p>
+              </>
+            )}
+          </div>
+          <div>
+            <h4 className="text-sm font-semibold">Global reference</h4>
+            {rest.length > 0 ? (
+              <ul className="mt-2">
+                {rest.map((p) => (
+                  <PopulationRow key={`${p.source}-${p.label}`} pop={p} />
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-muted">
+                No global or continental population reported this allele.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      <p className="mt-4 border-t border-border pt-4 text-sm leading-relaxed text-muted">
+        A frequency only describes the population it was measured in. Indian
+        population structure is deep and regional, so a single aggregate Indian
+        figure is itself a simplification — it is a much closer starting point
+        than a global average, not a substitute for cohort-level work.
+      </p>
+    </Card>
+  );
 }
 
 /**
@@ -235,30 +384,7 @@ export function ResultView({ result }: { result: AnalyzeResponse }) {
           title="Population context"
           lead="Which groups of people the numbers below describe, and which do not appear at all."
         >
-          <Card>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Stat
-                label="Indian evidence"
-                value={comparison.coverage.indian_data_available ? "Available" : "Missing"}
-              />
-              <Stat
-                label="Global evidence"
-                value={comparison.coverage.global_data_available ? "Available" : "Missing"}
-              />
-              <Stat
-                label="Comparable"
-                value={comparison.coverage.comparable ? "Yes" : "No"}
-                hint="both sides present"
-              />
-            </div>
-            <p className="mt-4 border-t border-border pt-4 text-sm leading-relaxed text-muted">
-              A frequency only describes the population it was measured in. Indian
-              population structure is deep and regional, so a single aggregate
-              Indian figure is itself a simplification — it is a much closer
-              starting point than a global average, not a substitute for
-              cohort-level work.
-            </p>
-          </Card>
+          <PopulationContext coverage={comparison.coverage} />
         </Section>
 
         {/* 3, 4, 5, 6 — the comparison itself */}

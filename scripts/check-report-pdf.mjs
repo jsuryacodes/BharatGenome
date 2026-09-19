@@ -76,6 +76,15 @@ const fixture = {
       indian_data_available: true,
       global_data_available: true,
       comparable: true,
+      indian_populations: [
+        { label: "IndiGen (CSIR)", source: "IndiGen (CSIR-IGIB)", scope: "indian", sampled_in_india: true, frequency: 0.1288, sample_size: 1029, status: "ok", note: "1,029 genomes sampled in India" },
+      ],
+      global_populations: [
+        { label: "South Asian diaspora (1000 Genomes)", source: "1000 Genomes (Ensembl)", scope: "diaspora", sampled_in_india: false, frequency: 0.1402, sample_size: null, status: "ok", note: "GIH, PJL, BEB, STU, ITU: none sampled in India" },
+        { label: "1000 Genomes, all samples", source: "1000 Genomes (Ensembl)", scope: "global", sampled_in_india: false, frequency: 0.3366, sample_size: 2504, status: "ok", note: null },
+        { label: "Non-Finnish European (gnomAD)", source: "gnomAD v4", scope: "continental", sampled_in_india: false, frequency: 0.3812, sample_size: null, status: "ok", note: null },
+        { label: "East Asian (gnomAD)", source: "gnomAD v4", scope: "continental", sampled_in_india: false, frequency: null, sample_size: null, status: "no_data", note: "no frequency reported for this allele" },
+      ],
       notes: [
         "IndiGen aggregates across Indian regions; regional structure is not resolved by a single figure.",
         "gnomAD v4 is ancestry-mixed and is not a substitute for a matched control cohort.",
@@ -175,6 +184,17 @@ assert.ok(filled.pdf.includes("MTHFR"), "gene symbol made it into the document")
 assert.ok(!filled.pdf.includes("contains no genomic data"), "filled report is not the preview");
 assert.ok(preview.pdf.includes("contains no genomic data"), "preview states it has no data");
 assert.ok(!preview.pdf.includes("MTHFR"), "preview carries no query data");
+
+// The population-context tables. Asserted by content, not just by "it did not
+// throw": `coverageLines` falls back to a one-line "nothing reported" when the
+// arrays are missing, so a contract change that quietly emptied them would
+// otherwise still produce a structurally valid PDF and pass this check.
+assert.ok(filled.pdf.includes("India-sampled cohorts"), "Indian coverage table");
+assert.ok(filled.pdf.includes("Global and diaspora populations"), "global coverage table");
+assert.ok(filled.pdf.includes("1000 Genomes, all samples"), "a global population is named");
+assert.ok(filled.pdf.includes("South Asian diaspora"), "a diaspora cohort is labelled as one");
+assert.ok(!filled.pdf.includes("No India-sampled cohort reported"),
+  "the Indian table rendered rows rather than the empty fallback");
 
 // A gene query: no single rsID or allele pair, so the report names the lead
 // variant and carries the per-population profile the screen shows. Figures are

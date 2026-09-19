@@ -2,7 +2,7 @@
 
 When a source is down it is usually down for the whole session. Without this,
 every query re-pays the full retry-and-backoff cost for a service already known
-to be failing -- with GI-DB offline that alone took a cold query from under ten
+to be failing -- one dead upstream alone took a cold query from under ten
 seconds to nearly two minutes, which is the difference between a demo and a
 stall.
 

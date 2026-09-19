@@ -29,10 +29,10 @@ These are separate failures and the prototype reports them separately.
 
 | Resource | Cohort | Sampled in India? | Used for |
 |---|---|---|---|
-| **GenomeIndia (GI-DB)** | 9,768 genomes, 83 ethnolinguistic/biogeographic populations | Yes | India-sampled allele frequency |
 | **IndiGen (CSIR-IGIB)** | 1,029 healthy Indian genomes | Yes | India-sampled allele frequency |
+| **CSIR IndiGen mobile elements** | 1,029 genomes, Alu insertions only | Yes | India-sampled structural variation |
 | **1000 Genomes (Ensembl)** | 2,504 genomes | **No** | Global + European reference; SAS as a *proxy* |
-| **gnomAD v4** | ~807k individuals | **No** | Global + European reference; SAS as a *proxy* |
+| **gnomAD v4** | ~807k individuals | **No** | Secondary global cross-reference; SAS as a *proxy* |
 | **PubMed / PMC** | — | — | Literature retrieval |
 
 **The proxy point matters and is easy to miss.** Every 1000 Genomes "South
@@ -63,14 +63,16 @@ available in this problem space, because it converts an outage into a claim
 about Indian populations. Three concrete cases the code defends against, all
 observed against the live services:
 
-- **GI-DB returns HTTP 200, `Content-Type: application/json`, and a PHP fatal
-  error** when its MongoDB backend is down. Parsing by content type, or treating
-  "the request did not throw" as success, yields an empty result set that reads
-  as "not present in GenomeIndia".
-- **GI-DB rejects `type: rsid`** with a *valid JSON* error body at HTTP 200,
-  because its only query types are `gene` and `location`. A client that probes
-  request shapes and accepts "the first shape that returns JSON" concludes the
-  variant is absent. It was never asked.
+- **A PHP-backed source can return HTTP 200, `Content-Type: application/json`,
+  and a fatal error** when its database is down. Parsing by content type, or
+  treating "the request did not throw" as success, yields an empty result set
+  that reads as "not present in Indian genomes". `json_body` inspects the body,
+  not the header, and IndiGen sits behind a circuit breaker so a session-long
+  outage is reported quickly and identically every time.
+- **Ensembl's batch variation endpoint omits an rsID it does not know**, rather
+  than returning a null row. A missing key is unknown, never a frequency of
+  zero. A zero is written only when a population's own allele rows already
+  account for the whole cohort, which makes "not observed here" a measurement.
 - **gnomAD sheds load** by answering HTTP 200 with `{"errors": [{"message":
   "Service overloaded"}]}`. It is retried with backoff, never recorded as
   absence.
@@ -98,9 +100,23 @@ tool exists to surface — and it would look entirely plausible, because the two
 are the same order of magnitude. The parser reads `Info`, and `AN` doubles as
 the cohort-size check (2,050 alleles ≈ 1,025 genomes, as expected).
 
-Because GI-DB has no rsID endpoint, an rsID is resolved to GRCh38 coordinates
-via Ensembl, queried as a ±50 bp `location`, and matched on position and
-`Existing_variation`.
+### The global side of a gene
+
+No resource publishes a gene-level allele frequency, which is why a gene query
+used to report `n/a` for every global source and leave the comparison reading
+"not comparable". It is answered in two Ensembl calls instead:
+
+```
+GET /overlap/id/{ENSEMBL_GENE_ID}?feature=variation   which variants exist here
+POST /variation/homo_sapiens?pops=1  {"ids": [...]}   how common they are
+```
+
+The first establishes coverage — the global catalogue holds *n* variants inside
+this gene — and costs one request. The second fetches real 1000 Genomes
+frequencies for the shortlist the IndiGen scan ranked highest, up to 200 rsIDs
+per request, so the rows a reader actually sees carry live cohort data rather
+than only the ANNOVAR annotation. Only rsIDs the overlap call placed inside the
+gene are requested, so the two always describe the same locus.
 
 ---
 
@@ -108,14 +124,15 @@ via Ensembl, queried as a ±50 bp `location`, and matched on position and
 
 All frequencies are folded to **MAF** — `min(af, 1 - af)` — before comparison.
 This is necessary because sources disagree about which allele they report:
-Ensembl emits a row per allele, gnomAD reports ALT, and GI-DB documents `freq`
-as a *minor* allele frequency. Comparing an ALT frequency of 0.95 against a MAF
+Ensembl emits a row per allele, gnomAD reports ALT, and IndiGen's ANNOVAR
+columns mix ALT and minor allele frequencies. Comparing an ALT frequency of
+0.95 against a MAF
 of 0.05 would manufacture a 19-fold "population divergence" out of a bookkeeping
 difference. Where any frequency lies near 0.5, folding cannot disambiguate, so
 `allele_direction_ambiguous` is set and the user is told to check by hand.
 
 Frequencies are pooled across sources weighted by allele number, so a
-9,768-genome cohort outweighs a 1,029-genome one.
+deeply-sequenced cohort outweighs a shallow one.
 
 Five signals, each subtracting from a score that starts at 100:
 
@@ -196,8 +213,9 @@ availability, and the tier that produced each paper is reported.
 
 ## 8. Ethics and data governance
 
-GenomeIndia's own consent and data-governance framework is why aggregate
-summary statistics are public while individual-level genomes are not, and this
+The consent and data-governance frameworks behind India's public genomic
+resources are why aggregate summary statistics are public while
+individual-level genomes are not, and this
 prototype is built to stay on the public side of that line by construction: it
 reads only aggregate, de-identified, already-open resources over public APIs,
 stores no individual-level genotypes, and has no endpoint that accepts one.
