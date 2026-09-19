@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import type { AnalyzeProgress } from "@/lib/api";
 import type { QueryKind } from "@/lib/types";
 
 /**
@@ -37,12 +38,59 @@ const SHAPE_LABEL: Record<Exclude<QueryKind, "auto">, string> = {
   rsid: "rsID",
 };
 
+/**
+ * How far the backend has actually got.
+ *
+ * Every step shown here is one the pipeline reported as finished, so the bar
+ * only moves when work completed. Until the first step lands the total is not
+ * yet knowable — the query kind decides which sources are queried — so the
+ * track pulses at zero rather than inventing a head start.
+ */
+function ComparisonProgress({ progress }: { progress: AnalyzeProgress | null }) {
+  const percent = progress
+    ? Math.round((progress.done / progress.total) * 100)
+    : 0;
+  return (
+    <div className="mt-4 border-t border-border pt-4">
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <p className="min-w-0 truncate text-xs font-medium">
+          {progress?.label ?? "Resolving the query…"}
+        </p>
+        <p className="shrink-0 font-mono text-xs tabular-nums text-muted">
+          {progress ? `${progress.done}/${progress.total} steps` : "—"}
+        </p>
+      </div>
+      <div
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={progress?.total}
+        aria-valuenow={progress?.done}
+        aria-valuetext={progress?.label ?? "Resolving the query"}
+        className={`h-1.5 w-full overflow-hidden rounded-full border border-border bg-bg ${
+          progress ? "" : "anim-pulse-soft"
+        }`}
+      >
+        <div
+          className="h-full rounded-full bg-accent transition-[width] duration-500 ease-out"
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+      <p className="mt-2 text-xs leading-relaxed text-muted">
+        Each step is reported when the backend finishes it. Nothing here is
+        timed or estimated, so the bar can pause while a slow source answers.
+      </p>
+    </div>
+  );
+}
+
 export function SearchBar({
   onSearch,
   pending,
+  progress,
 }: {
   onSearch: (query: string, kind: QueryKind) => void;
   pending: boolean;
+  progress: AnalyzeProgress | null;
 }) {
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<QueryKind>("auto");
@@ -137,6 +185,8 @@ export function SearchBar({
           {pending ? "Querying each configured provider…" : hint}
         </p>
       </form>
+
+      {pending && <ComparisonProgress progress={progress} />}
 
       <div className="mt-4 border-t border-border pt-4">
         <div className="flex flex-wrap items-center gap-2">

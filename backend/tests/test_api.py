@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+from app import service
 from app.main import app
 
 client = TestClient(app)
@@ -255,3 +256,72 @@ def test_analyze_reports_a_pipeline_failure_as_502(monkeypatch):
     r = client.post("/api/analyze", json={"query": "MTHFR"})
     assert r.status_code == 502
     assert "upstream exploded" in r.json()["detail"]
+
+
+# --- GET /api/analyze/stream: the Explore page's progress bar ----------------
+def _sse(text: str) -> list[tuple[str, dict]]:
+    """Parse an SSE body into (event name, payload) pairs."""
+    import json
+
+    out = []
+    for block in text.strip().split("\n\n"):
+        lines = dict(line.split(": ", 1) for line in block.splitlines())
+        out.append((lines["event"], json.loads(lines["data"])))
+    return out
+
+
+def test_analyze_stream_reports_every_step_then_the_result(monkeypatch):
+    def lookup(*a, on_progress=None, **k):
+        for done, label in enumerate(["Query resolved as a gene",
+                                      "IndiGen (CSIR-IGIB) answered",
+                                      "Literature searched"], start=1):
+            on_progress({"label": label, "done": done, "total": 3})
+        return GENE_SAMPLE
+
+    monkeypatch.setattr("app.api.analyze.service.lookup", lookup)
+    r = client.get("/api/analyze/stream", params={"query": "MTHFR"})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/event-stream")
+
+    events = _sse(r.text)
+    assert [name for name, _ in events] == ["progress"] * 3 + ["result"]
+    # The bar is driven straight off these: monotonic, and never over 100%.
+    steps = [payload for name, payload in events if name == "progress"]
+    assert [s["done"] for s in steps] == [1, 2, 3]
+    assert all(s["done"] <= s["total"] for s in steps)
+    assert steps[1]["label"] == "IndiGen (CSIR-IGIB) answered"
+    assert events[-1][1]["identity"]["gene_symbol"] == "MTHFR"
+
+
+def test_analyze_stream_reports_a_pipeline_failure_without_closing_as_ok(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("upstream exploded")
+
+    monkeypatch.setattr("app.api.analyze.service.lookup", boom)
+    events = _sse(client.get("/api/analyze/stream", params={"query": "MTHFR"}).text)
+    # Named `failed`, not `error`: EventSource reserves `error` for the
+    # transport, and the page retries only the transport case.
+    assert events == [("failed", {"detail": "RuntimeError: upstream exploded"})]
+
+
+def test_analyze_stream_counts_only_the_work_a_query_kind_actually_does():
+    """The step total must match the sources the pipeline really queries."""
+    assert set(service._SOURCE_STEPS) == {"rsid", "variant", "gene", "region"}
+    for kind, keys in service._SOURCE_STEPS.items():
+        assert keys, kind
+        assert set(keys) <= set(service.SOURCE_LABELS), kind
+
+
+def test_progress_is_a_noop_without_a_sink():
+    p = service.Progress()
+    p.step("counted but not reported")
+    assert p.done == 1
+
+
+def test_progress_never_reports_more_than_complete():
+    seen = []
+    p = service.Progress(seen.append)
+    p.total = 1
+    p.step("one")
+    p.step("a step the total did not know about")
+    assert [e["done"] <= e["total"] for e in seen] == [True, True]
