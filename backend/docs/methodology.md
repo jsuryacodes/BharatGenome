@@ -147,6 +147,31 @@ queries return `GENE_SCAN` with no pooled score, and are answered per variant:
 each is compared against its own European-ancestry annotation, then ranked by
 divergence, with protein-altering and India-enriched variants called out.
 
+How the scan ranks and reports:
+
+- **Same allele, no folding.** The European figure is the annotation inside that
+  very IndiGen record, so both frequencies describe the same ALT allele and are
+  compared directly. Folding to MAF would erase a gap wherever the allele is the
+  major one in one population and the minor one in the other.
+- **Ranked by absolute difference.** A ratio ranks rare noise first (0.6% vs
+  0.02% is "30×"); the absolute gap ranks CYP2C19\*2 (37% vs 15%) above it.
+- **Inside the gene only.** An IndiGen gene query also returns the intergenic
+  flank (half of CYP2C19's records sit between CYP2C19 and CYP2C9). Those are
+  counted, not ranked.
+- **One row per haplotype.** Common variants whose India *and* Europe
+  frequencies both agree within two points are reported once, with the others
+  listed as "likely one haplotype". Rare variants are never merged.
+- **The lead variant** is the widest notable gap among variants with a
+  non-benign ClinVar statement, a protein change, or an exonic/splice/UTR
+  position; failing that, the widest gap overall. It must be an SNV with an
+  rsID, and it is then cross-referenced live against 1000 Genomes and gnomAD.
+- **A disagreement check.** Where the India-sampled frequency sits ten points
+  and threefold away from the South Asian diaspora annotation, the row is shown
+  with that stated and is never made the lead: a calling artefact is likelier
+  than biology.
+- IndiGen frequencies are read from the exact AC/AN counts, not the INFO `AF`,
+  which is rounded to three decimals.
+
 Where a European frequency is zero, no fold change is reported at all. A ratio
 against zero — or against the floor that stands in for it — prints as something
 like "1780×", which reads as a measurement and is not one. The honest statement

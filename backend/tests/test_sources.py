@@ -150,7 +150,8 @@ def test_gnomad_skips_sex_split_population_duplicates(monkeypatch):
 
 def test_indigen_reads_the_cohort_frequency_not_the_annotation(monkeypatch):
     """The record carries gnomAD_exome_SAS = 0.0468 alongside the cohort's own
-    AF = 0.031. Only the latter is India-sampled."""
+    AC=63/AN=2050. Only the latter is India-sampled, and it is read from the
+    counts: the INFO AF is rounded to 0.031."""
     body = json.dumps({"mydata": [{
         "Chr": "chr10", "Start": 94942290, "Ref": "C", "Alt": "T",
         "avsnp150": "rs1799853", "Gene_refGene": "CYP2C9",
@@ -164,12 +165,12 @@ def test_indigen_reads_the_cohort_frequency_not_the_annotation(monkeypatch):
 
     assert res.status == "ok"
     f = res.frequencies[0]
-    assert f.af == pytest.approx(0.031)      # cohort, not 0.0468
+    assert f.af == pytest.approx(63 / 2050)  # cohort, not 0.0468
     assert f.an == 2050
     assert f.sampled_in_india is True
 
     v = res.data["variants"][0]
-    assert v["af_india"] == pytest.approx(0.031)
+    assert v["af_india"] == pytest.approx(63 / 2050)
     assert v["af_european_annotated"] == pytest.approx(0.128)
     assert v["af_sas_proxy_annotated"] == pytest.approx(0.0468)
 
@@ -334,3 +335,12 @@ def test_gnomad_variant_id_query_uses_the_right_argument(monkeypatch):
     assert "variantId:" in seen["query"]
     assert "variant_id:" not in seen["query"]
     assert seen["variables"]["variantId"] == "10-94981296-A-C"
+
+
+def test_indigen_keeps_the_rounded_af_when_counts_are_missing(monkeypatch):
+    body = json.dumps({"mydata": [{
+        "Chr": "chr10", "Start": 1, "Ref": "C", "Alt": "T",
+        "Info": "AF=0.031;DP=25988",
+    }]})
+    monkeypatch.setattr(indigen, "request", lambda *a, **k: FakeResponse(body))
+    assert indigen.query("rs1").frequencies[0].af == pytest.approx(0.031)

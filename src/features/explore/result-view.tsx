@@ -2,7 +2,11 @@ import type { ReactNode } from "react";
 import { Badge, Callout, Card, Stat } from "@/components/ui";
 import { LiteratureList } from "@/features/literature/literature-list";
 import { ComparisonPanel } from "@/features/population-comparison/comparison-panel";
-import type { AnalyzeResponse, EvidenceAssessment } from "@/lib/types";
+import type {
+  AnalyzeResponse,
+  EvidenceAssessment,
+  GenomicIdentity,
+} from "@/lib/types";
 import { StatusBadge } from "./status";
 
 function Section({
@@ -84,6 +88,100 @@ function ConfidenceMeter({ assessment }: { assessment: EvidenceAssessment }) {
   );
 }
 
+function pct(value: number | null) {
+  return value === null ? "n/a" : `${(value * 100).toFixed(1)}%`;
+}
+
+/**
+ * The four identity figures. A single variant has one rsID and one allele
+ * pair; a gene has neither, so its card names the lead variant -- the one the
+ * comparison below opens with -- instead of leaving those cells blank.
+ */
+function IdentityStats({ identity }: { identity: GenomicIdentity }) {
+  const gene = (
+    <Stat
+      label="Gene"
+      value={identity.gene_symbol ?? "—"}
+      hint={identity.gene_name ?? undefined}
+    />
+  );
+  const lead = identity.lead_variant;
+
+  if (identity.kind === "gene" || identity.kind === "region") {
+    const span =
+      identity.chromosome && identity.position
+        ? `chr${identity.chromosome}:${identity.position.toLocaleString()}${
+            identity.end ? `–${identity.end.toLocaleString()}` : ""
+          }`
+        : "—";
+    const length =
+      identity.position && identity.end
+        ? `${((identity.end - identity.position + 1) / 1000).toFixed(1)} kb`
+        : null;
+    return (
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {gene}
+        <Stat
+          label="Lead variant"
+          value={lead?.rsid ?? "—"}
+          hint={
+            lead
+              ? "headline variant, see below"
+              : "no variant with both frequencies"
+          }
+        />
+        <Stat
+          label="Location"
+          value={<span className="text-base sm:text-lg">{span}</span>}
+          hint={[identity.assembly, length].filter(Boolean).join(" · ") || undefined}
+        />
+        <Stat
+          label="Lead alleles"
+          value={
+            lead?.reference_allele && lead.alternate_allele
+              ? `${lead.reference_allele} → ${lead.alternate_allele}`
+              : "—"
+          }
+          hint={
+            lead
+              ? `India ${pct(lead.india_frequency)} · Europe ${pct(lead.european_frequency)}`
+              : undefined
+          }
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {gene}
+      <Stat
+        label="rsID"
+        value={identity.rsid ?? "—"}
+        hint={identity.rsid ? undefined : "no rsID in dbSNP for this variant"}
+      />
+      <Stat
+        label="Position"
+        value={
+          identity.chromosome && identity.position
+            ? `${identity.chromosome}:${identity.position.toLocaleString()}`
+            : "—"
+        }
+        hint={identity.assembly ?? undefined}
+      />
+      <Stat
+        label="Alleles"
+        value={
+          identity.reference_allele
+            ? `${identity.reference_allele} → ${identity.alternate_alleles.join(", ") || "—"}`
+            : "—"
+        }
+        hint="reference → alternate"
+      />
+    </div>
+  );
+}
+
 export function ResultView({ result }: { result: AnalyzeResponse }) {
   const { identity, comparison, literature, provenance, limitations } = result;
 
@@ -105,28 +203,17 @@ export function ResultView({ result }: { result: AnalyzeResponse }) {
             </div>
             <StatusBadge status={identity.status} />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label="Gene" value={identity.gene_symbol ?? "—"} />
-            <Stat label="rsID" value={identity.rsid ?? "—"} />
-            <Stat
-              label="Position"
-              value={
-                identity.chromosome && identity.position
-                  ? `${identity.chromosome}:${identity.position.toLocaleString()}`
-                  : "—"
-              }
-              hint={identity.assembly ?? undefined}
-            />
-            <Stat
-              label="Alleles"
-              value={
-                identity.reference_allele
-                  ? `${identity.reference_allele} → ${identity.alternate_alleles.join(", ") || "—"}`
-                  : "—"
-              }
-              hint="reference → alternate"
-            />
-          </div>
+          <IdentityStats identity={identity} />
+          {identity.lead_variant && (
+            <p className="mt-4 border-t border-border pt-4 text-sm leading-relaxed">
+              <span className="font-medium">Why this lead variant: </span>
+              <span className="text-muted">
+                {identity.lead_variant.reason}.
+                {identity.variant_count !== null &&
+                  ` The Indian catalogue holds ${identity.variant_count.toLocaleString()} variants inside the gene; the table below ranks them.`}
+              </span>
+            </p>
+          )}
           {identity.message && (
             <p className="mt-4 border-t border-border pt-4 text-sm leading-relaxed text-muted">
               {identity.message}
@@ -177,6 +264,7 @@ export function ResultView({ result }: { result: AnalyzeResponse }) {
           indian={result.indian_population_data}
           global={result.global_population_data}
           comparison={comparison}
+          profile={result.allele_profile}
         />
       </Section>
 

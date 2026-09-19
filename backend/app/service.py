@@ -200,6 +200,26 @@ def _gene_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResult]:
     return sources
 
 
+def _lead_variant_sources(lead: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Live global frequencies for the variant that heads a gene scan.
+
+    The scan compares against European figures annotated inside the IndiGen
+    record. That is enough to rank, but a reader looking at the gene's headline
+    variant should see the live cohorts too, so this one variant is
+    cross-referenced for real: 1000 Genomes via Ensembl, and gnomAD by exact
+    variant_id, which cannot pick the wrong ALT at a multi-allelic site.
+    """
+    rsid = str(lead["rsid"])
+    chrom = str(lead.get("chrom") or "").removeprefix("chr")
+    # The scan only makes an SNV the lead, so REF/ALT form a gnomAD variant_id.
+    variant_id = f"{chrom}-{lead.get('pos')}-{lead.get('ref')}-{lead.get('alt')}"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_ens = pool.submit(ensembl.variant, rsid)
+        f_gno = pool.submit(gnomad.variant, rsid, variant_id=variant_id)
+        return {"1000genomes": f_ens.result().as_dict(),
+                "gnomad": f_gno.result().as_dict()}
+
+
 def lookup(query: str, *, literature: bool = True,
            max_papers: int = 8, fulltext: bool = True) -> dict[str, Any]:
     started = time.time()
@@ -268,6 +288,9 @@ def lookup(query: str, *, literature: bool = True,
             f"scanned; {out['gene_scan']['n_comparable_to_european']} had a "
             f"European-ancestry frequency to compare against."
         )
+        lead = out["gene_scan"].get("lead_variant")
+        if lead:
+            out["lead_variant"] = {**lead, "sources": _lead_variant_sources(lead)}
 
     if literature:
         out["literature"] = pubmed.search(
