@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
+    "check:pdf": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-report-pdf.mjs",
     "dev:api": "cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000",
     "test:api": "cd backend && .venv/bin/python -m pytest -q"
   },
