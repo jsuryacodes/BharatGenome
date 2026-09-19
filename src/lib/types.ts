@@ -21,17 +21,38 @@ export type ProviderStatus =
   | "unsupported_query"
   | "error";
 
+/** For a gene: the variant heading the India-vs-Europe ranking. */
+export interface LeadVariant {
+  rsid: string | null;
+  chromosome: string | null;
+  position: number | null;
+  reference_allele: string | null;
+  alternate_allele: string | null;
+  consequence: string | null;
+  clinvar: string | null;
+  india_frequency: number | null;
+  european_frequency: number | null;
+  /** Why this variant was chosen, in one sentence. */
+  reason: string;
+}
+
 export interface GenomicIdentity {
   resolved_query: string;
   /** What the resolver decided the query is; a genomic range reads as "region". */
   kind: Exclude<QueryKind, "auto"> | "region";
   gene_symbol: string | null;
+  gene_name: string | null;
   rsid: string | null;
   chromosome: string | null;
   position: number | null;
+  /** Last base of a gene or region; null for a single variant. */
+  end: number | null;
   reference_allele: string | null;
   alternate_alleles: string[];
   assembly: string | null;
+  /** Variants the Indian catalogue holds inside a gene or region. */
+  variant_count: number | null;
+  lead_variant: LeadVariant | null;
   status: ProviderStatus;
   message: string | null;
 }
@@ -65,6 +86,29 @@ export interface AlleleFrequencyDelta {
   absolute_difference: number | null;
   fold_change: number | null;
   direction: "higher_in_indian" | "higher_in_global" | "similar" | "unknown";
+  /** What the row is: consequence, protein change, ClinVar statement. */
+  note: string | null;
+}
+
+/** One population's frequency for the allele an AlleleProfile describes. */
+export interface PopulationFrequency {
+  population: string;
+  group: "india" | "diaspora" | "global" | "continental";
+  source: string;
+  /** Null when the source did not answer; never a stand-in zero. */
+  frequency: number | null;
+  allele_count: number | null;
+  allele_number: number | null;
+  status: ProviderStatus;
+  note: string | null;
+}
+
+/** One allele's frequency in every population a source reported it for. */
+export interface AlleleProfile {
+  variant: string;
+  allele: string;
+  basis: string;
+  rows: PopulationFrequency[];
 }
 
 export interface CoverageComparison {
@@ -83,6 +127,8 @@ export interface ComparisonResult {
   status: ProviderStatus;
   /** Plain-language reading of the comparison, or why none was possible. */
   summary: string;
+  /** What the deltas' non-Indian column holds ("Global", "European"). */
+  reference_label: string;
   allele_frequency_deltas: AlleleFrequencyDelta[];
   coverage: CoverageComparison;
   evidence_assessment: EvidenceAssessment;
@@ -141,6 +187,7 @@ export interface AnalyzeResponse {
   indian_population_data: PopulationEvidence[];
   global_population_data: PopulationEvidence[];
   comparison: ComparisonResult;
+  allele_profile: AlleleProfile | null;
   evidence: EvidenceItem[];
   literature: LiteratureResult;
   provenance: Provenance;

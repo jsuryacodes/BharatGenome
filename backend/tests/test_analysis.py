@@ -7,6 +7,8 @@ anything -- it silently prints a false claim about Indian populations.
 
 from __future__ import annotations
 
+import pytest
+
 from app.analysis import coverage as coverage_mod
 from app.analysis import gene_scan, transferability
 from app.sources.base import Frequency, absent, not_applicable, ok, unavailable
@@ -181,6 +183,88 @@ def test_gene_scan_ranks_divergent_variants_and_refuses_fake_ratios():
     assert "not observed" in zero["european_status"]
     # the concordant variant ranks last
     assert res["top_divergent"][-1]["pos"] == 2
+
+
+def gv(pos, india, eur, **kw):
+    """A gene-scan input record, IndiGen-shaped."""
+    return {"chrom": "chr10", "pos": pos, "ref": "G", "alt": "A",
+            "rsid": f"rs{pos}", "region": "intronic", "af_india": india,
+            "af_european_annotated": eur, **kw}
+
+
+def test_gene_scan_ranks_by_absolute_gap_not_by_ratio():
+    """0.6% vs 0.02% is a 30x ratio off a handful of alleles; CYP2C19*2's 37%
+    vs 15% is 2.5x and is the finding. The ranking must put the second first."""
+    res = gene_scan.scan([gv(1, 0.006, 0.0002), gv(2, 0.37, 0.15)])
+    assert [v["pos"] for v in res["top_divergent"]] == [2, 1]
+    assert res["top_divergent"][0]["abs_difference"] == pytest.approx(0.22)
+
+
+def test_gene_scan_compares_the_same_allele_without_folding():
+    """Folding 0.6 and 0.4 to MAF gives 0.4 and 0.4 -- a 20-point gap erased."""
+    res = gene_scan.scan([gv(1, 0.6, 0.4)])
+    assert res["top_divergent"][0]["abs_difference"] == pytest.approx(0.2)
+
+
+def test_gene_scan_does_not_rank_the_intergenic_flank():
+    res = gene_scan.scan([gv(1, 0.5, 0.1, region="intergenic"), gv(2, 0.3, 0.2)])
+    assert [v["pos"] for v in res["top_divergent"]] == [2]
+    assert res["n_outside_gene"] == 1
+    assert res["n_variants_in_catalogue"] == 2
+
+
+def test_gene_scan_reports_a_haplotype_once():
+    res = gene_scan.scan([gv(1, 0.48, 0.20), gv(2, 0.485, 0.21), gv(3, 0.479, 0.205),
+                          gv(4, 0.30, 0.10)])
+    rows = res["top_divergent"]
+    assert len(rows) == 2
+    assert len(rows[0]["linked_variants"]) == 2
+
+
+def test_gene_scan_never_merges_rare_variants():
+    """Two 1% variants agreeing is coincidence, not linkage."""
+    res = gene_scan.scan([gv(1, 0.010, 0.0), gv(2, 0.011, 0.0)])
+    assert len(res["top_divergent"]) == 2
+
+
+def test_gene_scan_lead_is_an_annotated_snv():
+    res = gene_scan.scan([
+        gv(1, 0.48, 0.20),                                   # wider, anonymous
+        gv(2, 0.37, 0.15, region="exonic", clinvar_sig="drug_response"),
+        gv(3, 0.60, 0.10, ref="GAAT", alt="-", region="exonic"),  # indel
+    ])
+    assert res["lead_variant"]["pos"] == 2
+    assert res["lead_basis"] == "annotated"
+
+
+def test_gene_scan_benign_clinvar_does_not_make_a_lead():
+    res = gene_scan.scan([gv(1, 0.48, 0.20),
+                          gv(2, 0.37, 0.15, clinvar_sig="Benign")])
+    assert res["lead_variant"]["pos"] == 1
+    assert res["lead_basis"] == "overall"
+
+
+def test_gene_scan_flags_an_india_vs_diaspora_disagreement():
+    """IndiGen 26.7% where gnomAD's South Asians sit at 2.3% is likelier an
+    artefact than biology: shown with the disagreement stated, never the lead."""
+    res = gene_scan.scan([gv(1, 0.267, 0.0155, af_sas_proxy_annotated=0.0231),
+                          gv(2, 0.37, 0.15, af_sas_proxy_annotated=0.32)])
+    flagged = next(v for v in res["top_divergent"] if v["pos"] == 1)
+    assert "26.7%" in flagged["diaspora_check"]
+    assert res["lead_variant"]["pos"] == 2
+
+
+def test_gene_scan_india_enriched_is_sorted_by_india_frequency():
+    res = gene_scan.scan([gv(1, 0.012, 0.0), gv(2, 0.07, 0.0), gv(3, 0.03, None)])
+    assert [v["pos"] for v in res["india_enriched"]] == [2, 3, 1]
+
+
+def test_notable_reads_both_alleles_near_fixation():
+    """99.5% vs 98% is a 1.5-point gap and 1.02x on the common allele, but the
+    other allele is 0.5% vs 2% -- fourfold."""
+    res = gene_scan.scan([gv(1, 0.995, 0.98, consequence="nonsynonymous SNV")])
+    assert res["top_divergent"][0]["notable"] is True
+    assert res["protein_altering_divergent"]
 
 
 # --- naming what the numbers actually rest on -------------------------------

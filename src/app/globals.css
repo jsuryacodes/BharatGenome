@@ -14,6 +14,10 @@
   --warn: #8a6d1f;
   --warn-soft: #fbf5e3;
   --grid: rgba(22, 19, 15, 0.055);
+  /* Chart marks: India-sampled vs sampled elsewhere. Validated as a pair
+     (lightness band, chroma floor, CVD separation) against --surface. */
+  --chart-india: #b4531a;
+  --chart-global: #2561a3;
 }
 
 @theme inline {
@@ -48,6 +52,8 @@
     --warn: #d9b44a;
     --warn-soft: #262013;
     --grid: rgba(242, 239, 233, 0.05);
+    --chart-india: #d4783a;
+    --chart-global: #5a98dd;
   }
 }
 

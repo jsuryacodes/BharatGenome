@@ -23,6 +23,7 @@ in the retrieved set never reaches the report.
 
 from __future__ import annotations
 
+import re
 import time
 import xml.etree.ElementTree as ET
 from typing import Any
@@ -41,7 +42,7 @@ from app.core.http import request
 SOURCE = "PubMed (NCBI E-utilities)"
 
 INDIA_TERMS = (
-    "indian", "india", "south asian", "genomeindia", "genome india", "indigen",
+    "indian", "indians", "india", "south asian", "genomeindia", "genome india", "indigen",
     "dravidian", "indo-european", "tamil", "telugu", "gujarati", "punjabi",
     "bengali", "marathi", "kannada", "malayalam",
 )
@@ -287,13 +288,81 @@ def _quote(term: str) -> str:
     return f'"{term}"' if " " in term else term
 
 
+def _variants_of(term: str) -> list[str]:
+    """A protein change as papers write it: 'p.Arg144Cys' is usually printed
+    as plain 'Arg144Cys'."""
+    bare = term.removeprefix("p.")
+    return [term, bare] if bare != term and len(bare) >= 3 else [term]
+
+
+def _clauses(query: str, gene: str | None, expanded: list[str]) -> list[str]:
+    """The OR-clauses of the search, most specific first.
+
+    The query itself and the official symbol go in untagged, so PubMed's
+    automatic term mapping can add the gene's MeSH heading. Every other term (an
+    alias or a protein change) is pinned to title/abstract. Left untagged, an
+    alias gets remapped: CYP2C19's alias "CPCJ" is also the abbreviation of the
+    Cleft Palate-Craniofacial Journal, and PubMed resolves it to that journal,
+    so a pharmacogenomics search came back full of cleft-lip papers.
+    """
+    primary = _primary(query, gene)
+    clauses = [_quote(t) for t in primary]
+    for t in _secondary(query, gene, expanded):
+        for form in _variants_of(t):
+            clauses.append(f"{_quote(form)}[tiab]")
+    # Aliases widen recall, but a 40-clause OR is both slow and imprecise, so
+    # the search term is capped at the most specific dozen.
+    return list(dict.fromkeys(clauses))[:12]
+
+
+def _primary(query: str, gene: str | None) -> list[str]:
+    return [t for t in dict.fromkeys([query.strip(), gene or ""]) if t]
+
+
+def _secondary(query: str, gene: str | None, expanded: list[str]) -> list[str]:
+    """Aliases and protein changes worth searching and matching on.
+
+    Only terms with a digit in them: 'P450IIC19', 'RNF53', 'p.Arg144Cys'. An
+    alias spelled like a word or an acronym -- BRCA1's 'IRIS', CYP2C19's
+    'CPCJ' -- names something else in most of the papers that contain it
+    (immune reconstitution inflammatory syndrome; a cleft-palate journal).
+    """
+    primary = _primary(query, gene)
+    return [t for t in expanded if t not in primary and any(c.isdigit() for c in t)]
+
+
+def _mentions(blob: str, term: str) -> bool:
+    """Whole-token match, so the symbol 'MET' does not match 'method'."""
+    return re.search(rf"(?<![a-z0-9]){re.escape(term.lower())}(?![a-z0-9])",
+                     blob) is not None
+
+
+#: Phrases that contain "indian" but are not about India.
+_NOT_INDIA = re.compile(
+    r"american indians?|alaska natives?|native americans?|indian ocean|"
+    r"west indian|east indies|indians?, (north|south|central) american")
+
+
+def _india_relevant(blob: str) -> bool:
+    """Whether a paper is about India, not merely about 'Indians'.
+
+    A paper that speaks of American Indians anywhere may also write plain
+    "Indian" for them, so there only an unambiguous term counts: "India", "South
+    Asian", a named Indian population.
+    """
+    ambiguous = _NOT_INDIA.search(blob) is not None
+    cleaned = _NOT_INDIA.sub(" ", blob)
+    return any(_mentions(cleaned, t) for t in INDIA_TERMS
+               if not (ambiguous and t in ("indian", "indians")))
+
+
 def search(query: str, gene: str | None = None, max_results: int = 8,
            terms: list[str] | None = None,
            fulltext: bool = True) -> dict[str, Any]:
     expanded = _expand(query, gene, terms)
-    # Aliases widen recall, but a 40-clause OR is both slow and imprecise, so
-    # the search term is capped at the most specific dozen.
-    joined = " OR ".join(_quote(t) for t in expanded[:12])
+    joined = " OR ".join(_clauses(query, gene, expanded))
+    match_terms = _primary(query, gene) + [
+        form for t in _secondary(query, gene, expanded) for form in _variants_of(t)]
 
     tiers = [
         ("india_specific", f"({joined}) AND {INDIA_FILTER}"),
@@ -305,10 +374,11 @@ def search(query: str, gene: str | None = None, max_results: int = 8,
     tiers_run: list[str] = []
     for tier_name, term in tiers:
         tiers_run.append(tier_name)
-        for pmid in _esearch(term, max_results):
+        # Twice what is shown, because off-topic records are dropped below.
+        for pmid in _esearch(term, max_results * 2):
             collected.setdefault(pmid, tier_name)
         time.sleep(_TIER_PAUSE)
-        if len(collected) >= max_results * 2:
+        if len(collected) >= max_results * 3:
             break
 
     if not collected:
@@ -327,18 +397,45 @@ def search(query: str, gene: str | None = None, max_results: int = 8,
                 "papers": []}
 
     papers = []
+    off_topic = 0
     for pmid, paper in fetched.items():
         blob = (f"{paper['title']} {paper['abstract']} "
                 f"{' '.join(paper['mesh_terms'])}").lower()
+        # PubMed's term mapping can match a record that never names the gene or
+        # variant at all. A paper that does not mention any searched term in
+        # its title, abstract or MeSH headings is not evidence about it.
+        if not any(_mentions(blob, t) for t in match_terms):
+            off_topic += 1
+            continue
         paper["tier"] = collected.get(pmid, "broad")
-        paper["india_relevant"] = any(t in blob for t in INDIA_TERMS)
+        paper["india_relevant"] = _india_relevant(blob)
+        if paper["tier"] == "india_specific" and not paper["india_relevant"]:
+            # Matched "Indian" only as in "American Indian". Every tier's query
+            # is narrower than the broad one, so the paper matched that too.
+            paper["tier"] = "broad"
         paper["transferability_relevant"] = any(t in blob for t in TRANSFERABILITY_TERMS)
+        title = paper["title"].lower()
+        mesh = set(paper["mesh_terms"])
         paper["relevance_score"] = (
             2 * paper["india_relevant"]
             + 2 * paper["transferability_relevant"]
+            # Named in the title: the paper is about it, not citing it.
+            + 2 * any(_mentions(title, t) for t in match_terms)
+            + 1 * ("Humans" in mesh)
+            - 2 * ("Animals" in mesh and "Humans" not in mesh)
             + 1 * paper["open_access"]
         )
         papers.append(paper)
+
+    if not papers:
+        return {"source": SOURCE, "status": "absent", "query": query,
+                "reason": (f"PubMed returned {off_topic} record(s), none of which "
+                           f"names {', '.join(expanded[:4])} in its title, "
+                           f"abstract or MeSH headings"),
+                "expanded_terms": expanded, "tiers_searched": tiers_run,
+                "papers": [], "n_india_relevant": 0, "n_open_access": 0,
+                "n_fulltext_retrieved": 0, "n_candidates_considered": off_topic,
+                "n_off_topic_dropped": off_topic}
 
     papers.sort(key=lambda p: (-p["relevance_score"], -(int(p["year"]) if
                 (p.get("year") or "").isdigit() else 0)))
@@ -369,7 +466,8 @@ def search(query: str, gene: str | None = None, max_results: int = 8,
         "n_india_relevant": sum(p["india_relevant"] for p in returned),
         "n_open_access": sum(p["open_access"] for p in returned),
         "n_fulltext_retrieved": n_fulltext,
-        "n_candidates_considered": len(papers),
+        "n_candidates_considered": len(papers) + off_topic,
+        "n_off_topic_dropped": off_topic,
         "api_key_in_use": bool(NCBI_API_KEY),
     }
 

@@ -169,4 +169,63 @@ assert.ok(!filled.pdf.includes("contains no genomic data"), "filled report is no
 assert.ok(preview.pdf.includes("contains no genomic data"), "preview states it has no data");
 assert.ok(!preview.pdf.includes("MTHFR"), "preview carries no query data");
 
+// A gene query: no single rsID or allele pair, so the report names the lead
+// variant and carries the per-population profile the screen shows. Figures are
+// invented for the writer, as above.
+const gene = {
+  ...fixture,
+  query: { query: "CYP2C19", kind: "auto" },
+  identity: {
+    ...fixture.identity,
+    resolved_query: "CYP2C19",
+    kind: "gene",
+    gene_symbol: "CYP2C19",
+    gene_name: "cytochrome P450 family 2 subfamily C member 19",
+    rsid: null,
+    chromosome: "10",
+    position: 94762536,
+    end: 94922264,
+    reference_allele: null,
+    alternate_alleles: [],
+    variant_count: 2210,
+    lead_variant: {
+      rsid: "rs4244285", chromosome: "10", position: 94781859,
+      reference_allele: "G", alternate_allele: "A", consequence: "synonymous SNV",
+      clinvar: "drug response", india_frequency: 0.3678, european_frequency: 0.1473,
+      reason: "Largest India-vs-Europe gap among annotated variants",
+    },
+  },
+  comparison: {
+    ...fixture.comparison,
+    reference_label: "European",
+    allele_frequency_deltas: [{
+      allele: "rs4244285 G>A", indian_frequency: 0.3678, global_frequency: 0.1473,
+      absolute_difference: 0.2205, fold_change: 2.5, direction: "higher_in_indian",
+      note: "synonymous SNV · p.P227P · ClinVar: drug response",
+    }, {
+      allele: "rs17878459 G>C", indian_frequency: 0.0044, global_frequency: 0.00003,
+      absolute_difference: 0.0044, fold_change: null, direction: "higher_in_global",
+      note: null,
+    }],
+  },
+  allele_profile: {
+    variant: "rs4244285 G>A",
+    allele: "A",
+    basis: "The A allele of the lead variant.",
+    rows: [
+      { population: "IndiGen (CSIR)", group: "india", source: "IndiGen", frequency: 0.3678,
+        allele_count: 751, allele_number: 2042, status: "ok", note: null },
+      { population: "GenomeIndia (GI-DB)", group: "india", source: "GI-DB", frequency: null,
+        allele_count: null, allele_number: null, status: "error", note: "down" },
+    ],
+  },
+};
+const genePdf = reportPdf(gene);
+console.log("gene   ", genePdf.filename, checkStructure(genePdf.pdf, "gene"), genePdf.pdf.length, "bytes");
+for (const text of ["Lead variant", "rs4244285", "chr10:94,762,536-94,922,264",
+                    "Higher in European", "0.003%", "IndiGen \\(CSIR\\)", "n/a"]) {
+  assert.ok(genePdf.pdf.includes(text), `gene report includes ${text}`);
+}
+assert.ok(!/rsID\s+-/.test(genePdf.pdf), "a gene is not printed with a blank rsID");
+
 console.log("report-pdf: OK");

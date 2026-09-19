@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -177,6 +178,18 @@ def test_health_keys_match_the_cohort_keys(monkeypatch):
 
 
 # --- POST /api/analyze: the contract the Next.js Explore page renders --------
+LEAD = {"rsid": "rs1801133", "chrom": "chr1", "pos": 11796321, "ref": "G",
+        "alt": "A", "region": "exonic", "consequence": "nonsynonymous SNV",
+        "aa_change": "MTHFR:NM_005957:exon5:c.C665T:p.A222V",
+        "clinvar": "drug response", "af_india": 297 / 2050, "ac_india": 297,
+        "an_india": 2050, "af_european_annotated": 0.3397,
+        "maf_india": 0.1449, "maf_european_annotated": 0.3397,
+        "fold_change_vs_european": 0.43, "divergence": 0.1948,
+        "abs_difference": 0.1948, "notable": True, "protein_altering": True}
+INTRONIC = {"rsid": "rs3818762", "chrom": "chr1", "pos": 11800000, "ref": "G",
+            "alt": "C", "region": "intronic", "af_india": 0.43,
+            "af_european_annotated": 0.2, "fold_change_vs_european": 2.15,
+            "divergence": 0.23, "linked_variants": ["rs1", "rs2"]}
 GENE_SAMPLE = {
     **SAMPLE,
     "query": "MTHFR",
@@ -201,17 +214,40 @@ GENE_SAMPLE = {
                    "label_text": "Gene query", "score": None,
                    "frequencies_compared": {}},
     "gene_scan": {
-        "gene": "MTHFR", "n_variants_in_catalogue": 402,
+        "gene": "MTHFR", "n_variants_in_catalogue": 402, "n_outside_gene": 40,
         "n_with_india_frequency": 402, "n_comparable_to_european": 101,
-        "n_india_enriched": 5, "caveat": "Annotated European frequencies.",
-        "protein_altering_divergent": [{
-            "rsid": "rs2274976", "chrom": "chr1", "pos": 11790870, "ref": "C",
-            "alt": "T", "consequence": "nonsynonymous SNV", "maf_india": 0.167,
-            "maf_european_annotated": 0.0442, "fold_change_vs_european": 3.78}],
-        "india_enriched": [], "top_divergent": [{
-            "rsid": "rs2274976", "chrom": "chr1", "pos": 11790870, "ref": "C",
-            "alt": "T", "maf_india": 0.167, "maf_european_annotated": 0.0442}],
+        "n_ranked": 90, "n_india_enriched": 5, "lead_basis": "annotated",
+        "caveat": "Annotated European frequencies.",
+        "protein_altering_divergent": [LEAD],
+        "india_enriched": [],
+        # A wider but anonymous gap, which must still sort above the lead.
+        "top_divergent": [INTRONIC, LEAD],
     },
+    "lead_variant": {**LEAD, "sources": {
+        "1000genomes": {
+            "source": "1000 Genomes (Ensembl)", "status": "ok", "frequencies": [
+                {"source": "1000G", "population": "ALL", "label": "ALL",
+                 "allele": "A", "af": 0.2454, "scope": "global"},
+                {"source": "1000G", "population": "ALL", "label": "ALL",
+                 "allele": "G", "af": 0.7546, "scope": "global"},
+                # The ALT is absent from this population's rows: frequency 0.
+                {"source": "1000G", "population": "EUR", "label": "EUR",
+                 "allele": "G", "af": 1.0, "scope": "global"},
+            ]},
+        "gnomad": {
+            "source": "gnomAD v4", "status": "ok", "alt": "A",
+            "totals": {"exome": {"ac": 300, "an": 1000},
+                       "genome": {"ac": 20, "an": 100}},
+            "frequencies": [
+                {"source": "gnomAD-exome", "population": "SAS",
+                 "label": "South Asian", "allele": "A", "ac": 14, "an": 100},
+                {"source": "gnomAD-genome", "population": "SAS",
+                 "label": "South Asian", "allele": "A", "ac": 1, "an": 10},
+                {"source": "gnomAD-exome", "population": "NFE",
+                 "label": "Non-Finnish European", "allele": "A", "ac": 34,
+                 "an": 100},
+            ]},
+    }},
 }
 
 
@@ -226,8 +262,8 @@ def test_analyze_translates_a_variant_lookup(monkeypatch):
     assert r.status_code == 200
     body = r.json()
     assert set(body) == {"query", "identity", "indian_population_data",
-                         "global_population_data", "comparison", "evidence",
-                         "literature", "provenance", "limitations"}
+                         "global_population_data", "comparison", "allele_profile",
+                         "evidence", "literature", "provenance", "limitations"}
     deltas = {d["allele"]: d for d in body["comparison"]["allele_frequency_deltas"]}
     assert deltas["MAF · European ancestry"]["direction"] == "higher_in_global"
     # Nothing to compare against is reported as such, never as a zero.
@@ -241,10 +277,82 @@ def test_analyze_gene_keeps_an_unavailable_source_visible(monkeypatch):
     assert indian[0]["provider_id"] == "indigen" and indian[0]["status"] == "ok"
     gidb = next(e for e in indian if e["provider_id"] == "genomeindia")
     assert gidb["status"] == "error", "a down source must never read as no_data"
-    row = body["comparison"]["allele_frequency_deltas"][0]
-    assert row["allele"] == "rs2274976 C>T"
-    assert row["direction"] == "higher_in_indian"
-    assert len(body["comparison"]["allele_frequency_deltas"]) == 1  # de-duplicated
+    rows = body["comparison"]["allele_frequency_deltas"]
+    # The lead is in both scan lists, and shown once.
+    assert [r["allele"] for r in rows] == ["rs3818762 G>C", "rs1801133 G>A"]
+
+
+def test_analyze_gene_rows_are_sorted_and_described(monkeypatch):
+    monkeypatch.setattr("app.api.analyze.service.lookup", lambda *a, **k: GENE_SAMPLE)
+    body = client.post("/api/analyze", json={"query": "MTHFR"}).json()
+    comparison = body["comparison"]
+    rows = comparison["allele_frequency_deltas"]
+    gaps = [r["absolute_difference"] for r in rows]
+    assert gaps == sorted(gaps, reverse=True)
+    assert comparison["reference_label"] == "European"
+    lead = rows[1]
+    assert lead["direction"] == "higher_in_global"
+    assert "p.A222V" in lead["note"] and "ClinVar: drug response" in lead["note"]
+    assert "+2 variants" in rows[0]["note"]
+
+
+def test_analyze_gene_fills_identity_from_the_lead_variant(monkeypatch):
+    monkeypatch.setattr("app.api.analyze.service.lookup", lambda *a, **k: GENE_SAMPLE)
+    body = client.post("/api/analyze", json={"query": "MTHFR"}).json()
+    identity = body["identity"]
+    assert identity["end"] == 11806455
+    assert identity["variant_count"] == 362  # the intergenic flank excluded
+    lead = identity["lead_variant"]
+    assert lead["rsid"] == "rs1801133"
+    assert (lead["reference_allele"], lead["alternate_allele"]) == ("G", "A")
+    assert "90 variants" in lead["reason"]
+    # The Indian card shows the lead's real count, not an empty bar...
+    freq = body["indian_population_data"][0]["frequencies"][0]
+    assert freq["allele"] == "A"
+    assert (freq["allele_count"], freq["allele_number"]) == (297, 2050)
+    # ...and the global card the lead variant as fetched live.
+    glob = body["global_population_data"][0]
+    assert glob["population_label"] == "All 1000 Genomes samples"
+    assert "Lead variant rs1801133" in glob["message"]
+
+
+def test_analyze_allele_profile_reads_every_population(monkeypatch):
+    monkeypatch.setattr("app.api.analyze.service.lookup", lambda *a, **k: GENE_SAMPLE)
+    body = client.post("/api/analyze", json={"query": "MTHFR"}).json()
+    profile = body["allele_profile"]
+    assert profile["allele"] == "A"
+    rows = {r["population"]: r for r in profile["rows"]}
+    assert rows["IndiGen (CSIR)"]["allele_count"] == 297
+    # A down source stays in the profile, visibly without a number.
+    gidb = rows["GenomeIndia (GI-DB)"]
+    assert gidb["frequency"] is None and gidb["status"] == "error"
+    # gnomAD exomes and genomes are summed, as the gnomAD browser does.
+    assert rows["gnomAD, all samples"]["allele_number"] == 1100
+    assert rows["gnomAD, all samples"]["frequency"] == pytest.approx(320 / 1100)
+    assert rows["South Asian (gnomAD)"]["frequency"] == pytest.approx(15 / 110)
+    assert rows["1000 Genomes, all samples"]["frequency"] == pytest.approx(0.2454)
+    # gnomAD supplied continental groups, so 1000G's are not repeated.
+    assert "European (1000 Genomes)" not in rows
+    order = ["india", "diaspora", "global", "continental"]
+    groups = [r["group"] for r in profile["rows"]]
+    assert groups == sorted(groups, key=order.index)
+
+
+def test_thousand_genomes_alt_absent_from_a_population_reads_as_zero():
+    from app.api.analyze import _thousand_genomes_rows
+
+    src = GENE_SAMPLE["lead_variant"]["sources"]["1000genomes"]
+    rows = {r.population: r
+            for r in _thousand_genomes_rows(src, "A", continental=True)}
+    assert rows["European (1000 Genomes)"].frequency == 0.0
+
+
+def test_similar_needs_both_alleles_close():
+    """88.9% vs 93.7% is 0.95x on the ALT, but 1.76x on the other allele."""
+    from app.api.analyze import _delta
+
+    assert _delta("x", 0.889, 0.937).direction == "higher_in_global"
+    assert _delta("x", 0.50, 0.52).direction == "similar"
 
 
 def test_analyze_reports_a_pipeline_failure_as_502(monkeypatch):

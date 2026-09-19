@@ -11,7 +11,13 @@
  * string offsets as byte offsets.
  */
 
-import type { AnalyzeResponse, PopulationEvidence } from "@/lib/types";
+import type {
+  AlleleProfile,
+  AnalyzeResponse,
+  GenomicIdentity,
+  PopulationEvidence,
+  PopulationFrequency,
+} from "@/lib/types";
 
 /* ---------------------------------------------------------------- content */
 
@@ -253,7 +259,15 @@ const bullet = (text: string): Line => t("body", `-  ${text}`);
 const row = (cells: string[], widths: number[], head = false): Line =>
   t(head ? "monoHead" : "mono", cells.map((c, i) => c.padEnd(widths[i])).join("").trimEnd());
 
-const pct = (v: number | null) => (v === null ? "-" : `${(v * 100).toFixed(1)}%`);
+/** Enough decimals that a small real frequency never prints as "0.0%". */
+const pct = (v: number | null) => {
+  if (v === null) return "-";
+  const p = v * 100;
+  if (p === 0) return "0%";
+  if (p < 0.1) return `${p.toFixed(3)}%`;
+  if (p < 1) return `${p.toFixed(2)}%`;
+  return `${p.toFixed(1)}%`;
+};
 const num = (v: number | null) => (v === null ? "-" : v.toLocaleString("en-US"));
 
 const DIRECTION: Record<string, string> = {
@@ -292,23 +306,37 @@ function evidenceLines(evidence: PopulationEvidence[], fallback: string): Line[]
   ]);
 }
 
-/** The filled report. Mirrors the seven on-screen blocks, in the same order. */
-function resultLines(result: AnalyzeResponse): Line[] {
-  const { identity, comparison, literature, provenance, limitations } = result;
-  const deltaW = [10, 12, 12, 14, 12, 18];
-
+/** Identity fields. A gene has no single rsID or allele pair, so -- as on
+ * screen -- it reports its span and the lead variant instead of dashes. */
+function identityLines(identity: GenomicIdentity): Line[] {
+  const lead = identity.lead_variant;
+  if (identity.kind === "gene" || identity.kind === "region") {
+    return [
+      field("Gene", identity.gene_symbol ?? "-"),
+      ...(identity.gene_name ? [field("Gene name", identity.gene_name)] : []),
+      field(
+        "Location",
+        identity.chromosome && identity.position
+          ? `chr${identity.chromosome}:${num(identity.position)}` +
+              (identity.end ? `-${num(identity.end)}` : "")
+          : "-",
+      ),
+      field("Assembly", identity.assembly ?? "-"),
+      ...(identity.variant_count !== null
+        ? [field("Variants in gene", num(identity.variant_count))]
+        : []),
+      field("Lead variant", lead?.rsid ?? "-"),
+      field(
+        "Lead alleles",
+        lead?.reference_allele && lead.alternate_allele
+          ? `${lead.reference_allele} -> ${lead.alternate_allele}  ` +
+              `(India ${pct(lead.india_frequency)}, Europe ${pct(lead.european_frequency)})`
+          : "-",
+      ),
+      ...(lead ? [gap, t("body", `Why this lead variant: ${lead.reason}.`)] : []),
+    ];
+  }
   return [
-    t("title", "BharatGenome - genomic evidence report"),
-    t("muted", `Query: ${result.query.query}  (${result.query.kind ?? "auto"})`),
-    t("muted", `Generated ${new Date(provenance.generated_at).toLocaleString()}`),
-    gap,
-    t("muted", DISCLAIMER),
-    rule,
-
-    block("01", "Identity"),
-    field("Resolved query", identity.resolved_query),
-    field("Interpreted as", identity.kind),
-    field("Status", identity.status.replace(/_/g, " ")),
     field("Gene", identity.gene_symbol ?? "-"),
     field("rsID", identity.rsid ?? "-"),
     field(
@@ -324,6 +352,66 @@ function resultLines(result: AnalyzeResponse): Line[] {
         ? `${identity.reference_allele} -> ${identity.alternate_alleles.join(", ") || "-"}`
         : "-",
     ),
+  ];
+}
+
+const GROUP_LABEL: Record<PopulationFrequency["group"], string> = {
+  india: "Sampled in India",
+  diaspora: "South Asian diaspora",
+  global: "Global aggregate",
+  continental: "Continental group",
+};
+
+/** The on-screen population chart, as a table: same rows, same order. */
+function profileLines(profile: AlleleProfile | null): Line[] {
+  if (!profile) return [];
+  const w = [36, 22, 11, 20]; // 89 Courier columns fit the text width
+  return [
+    t("h3", `The ${profile.allele} allele of ${profile.variant}, by population`),
+    t("muted", profile.basis),
+    gap,
+    row(["POPULATION", "GROUP", "FREQUENCY", "ALLELE COUNT"], w, true),
+    ...profile.rows.map((r) =>
+      row(
+        [
+          r.population,
+          GROUP_LABEL[r.group],
+          r.frequency === null ? "n/a" : pct(r.frequency),
+          r.allele_count !== null && r.allele_number
+            ? `${num(r.allele_count)} / ${num(r.allele_number)}`
+            : "-",
+        ],
+        w,
+      ),
+    ),
+    gap,
+  ];
+}
+
+/** The filled report. Mirrors the seven on-screen blocks, in the same order. */
+function resultLines(result: AnalyzeResponse): Line[] {
+  const { identity, comparison, literature, provenance, limitations } = result;
+  const reference = comparison.reference_label ?? "Global";
+  // Gene rows are named "rs4244285 G>A", wider than a bare allele.
+  const nameW = Math.max(
+    10,
+    ...comparison.allele_frequency_deltas.map((d) => d.allele.length + 2),
+  );
+  const deltaW = [nameW, 10, 11, 12, 9, 20];
+
+  return [
+    t("title", "BharatGenome - genomic evidence report"),
+    t("muted", `Query: ${result.query.query}  (${result.query.kind ?? "auto"})`),
+    t("muted", `Generated ${new Date(provenance.generated_at).toLocaleString()}`),
+    gap,
+    t("muted", DISCLAIMER),
+    rule,
+
+    block("01", "Identity"),
+    field("Resolved query", identity.resolved_query),
+    field("Interpreted as", identity.kind),
+    field("Status", identity.status.replace(/_/g, " ")),
+    ...identityLines(identity),
     ...(identity.message ? [gap, t("body", identity.message)] : []),
     rule,
 
@@ -344,13 +432,25 @@ function resultLines(result: AnalyzeResponse): Line[] {
     block("03", "Indian vs global evidence"),
     ...evidenceLines(result.indian_population_data, "No Indian population provider is registered."),
     ...evidenceLines(result.global_population_data, "No global reference provider is registered."),
+    ...profileLines(result.allele_profile ?? null),
     rule,
 
     block("04", "Frequency difference"),
     ...(comparison.allele_frequency_deltas.length > 0
       ? [
-          row(["ALLELE", "INDIAN", "GLOBAL", "DIFFERENCE", "FOLD", "DIRECTION"], deltaW, true),
-          ...comparison.allele_frequency_deltas.map((d) =>
+          row(
+            [
+              reference === "European" ? "VARIANT" : "ALLELE",
+              "INDIAN",
+              reference.toUpperCase(),
+              "DIFFERENCE",
+              "FOLD",
+              "DIRECTION",
+            ],
+            deltaW,
+            true,
+          ),
+          ...comparison.allele_frequency_deltas.flatMap((d) => [
             row(
               [
                 d.allele,
@@ -358,11 +458,14 @@ function resultLines(result: AnalyzeResponse): Line[] {
                 pct(d.global_frequency),
                 pct(d.absolute_difference),
                 d.fold_change === null ? "-" : `${d.fold_change.toFixed(2)}x`,
-                DIRECTION[d.direction] ?? d.direction,
+                d.direction === "higher_in_global" && reference !== "Global"
+                  ? `Higher in ${reference}`
+                  : (DIRECTION[d.direction] ?? d.direction),
               ],
               deltaW,
             ),
-          ),
+            ...(d.note ? [t("muted", `   ${d.note}`)] : []),
+          ]),
           gap,
           t("muted", "A dash means one side supplied nothing, so no difference exists to report."),
         ]

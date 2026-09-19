@@ -64,7 +64,9 @@ def _cohort_frequency(rec: dict[str, Any]) -> tuple[float | None, int | None, in
             return None
 
     af, ac, an = num("AF", float), num("AC", int), num("AN", int)
-    if af is None and ac is not None and an:
+    # The INFO AF is rounded to three decimals, so 21/2058 and 20/2050 both read
+    # "0.010" and a gene's rare variants all look alike. The counts are exact.
+    if ac is not None and an:
         af = ac / an
     return af, ac, an
 
