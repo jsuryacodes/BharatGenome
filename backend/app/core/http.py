@@ -34,7 +34,7 @@ _BASE_HEADERS = {
     "Accept": "application/json, text/plain, */*",
 }
 
-_calls: dict[str, deque] = defaultdict(deque)
+_calls: dict[str, deque[float]] = defaultdict(deque)
 _lock = threading.Lock()
 
 
@@ -58,7 +58,8 @@ def _throttle(url: str) -> None:
 
 
 def request(method: str, url: str, *, tries: int | None = None,
-            deadline: float | None = None, **kw):
+            deadline: float | None = None,
+            **kw: Any) -> requests.Response | None:
     """Returns a Response, or None. Never raises, and never outruns `deadline`.
 
     The per-attempt `timeout` bounds one attempt; `deadline` bounds the whole
@@ -121,7 +122,7 @@ def request(method: str, url: str, *, tries: int | None = None,
     return None
 
 
-def json_body(r) -> Any | None:
+def json_body(r: requests.Response | None) -> Any | None:
     """Parsed JSON, or None if the body is not JSON *regardless of the header*."""
     if r is None:
         return None
@@ -141,7 +142,7 @@ def json_body(r) -> Any | None:
     return parsed
 
 
-def looks_like_server_crash(r) -> str | None:
+def looks_like_server_crash(r: requests.Response | None) -> str | None:
     """Return a short reason if the body is an upstream stack trace / HTML error."""
     if r is None:
         return None

@@ -8,10 +8,7 @@ where there is nothing to report.
 
 from __future__ import annotations
 
-import pytest
-
 from app import notebook
-
 
 BASE = {
     "query": "rs1799853", "query_type": "rsid", "gene_symbol": "CYP2C9",

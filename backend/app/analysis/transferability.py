@@ -33,6 +33,7 @@ instrument and it produces no prediction about any individual.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import Any
 
 from app.config import COHORTS
@@ -51,10 +52,14 @@ MIN_TRUSTWORTHY_AN = 400
 
 LABELS = {
     "WELL_REPRESENTED": "Well represented; global tools likely transfer acceptably",
-    "MODERATE_DIVERGENCE": "Represented, but frequencies diverge; check before reusing global weights",
-    "POORLY_TRANSFERABLE": "Strong frequency divergence; global weights likely mis-calibrated for Indian cohorts",
-    "INDIA_ENRICHED": "Common in India, near-absent globally; likely missing from Eurocentric tools entirely",
-    "ABSENT_FROM_INDIAN_PANELS": "Not reported in the India-sampled resources that answered",
+    "MODERATE_DIVERGENCE": ("Represented, but frequencies diverge; "
+                            "check before reusing global weights"),
+    "POORLY_TRANSFERABLE": ("Strong frequency divergence; "
+                            "global weights likely mis-calibrated for Indian cohorts"),
+    "INDIA_ENRICHED": ("Common in India, near-absent globally; "
+                       "likely missing from Eurocentric tools entirely"),
+    "ABSENT_FROM_INDIAN_PANELS": ("Not reported in the India-sampled resources "
+                                  "that answered"),
     "PROXY_ONLY": "No India-sampled data; only diaspora proxies available",
     "INSUFFICIENT_DATA": "Not enough evidence to assess",
     "GENE_SCAN": "Gene/region query - see the per-variant scan, not a pooled score",
@@ -67,22 +72,28 @@ def _maf(af: float | None) -> float | None:
     return min(af, 1.0 - af)
 
 
-def _pick(freqs: list[Frequency], predicate) -> list[Frequency]:
+def _pick(freqs: list[Frequency],
+          predicate: Callable[[Frequency], bool]) -> list[Frequency]:
     return [f for f in freqs if f.af is not None and predicate(f)]
 
 
 def _weighted_maf(freqs: list[Frequency]) -> tuple[float | None, int | None, list[str]]:
     """MAF pooled over the given rows, weighted by allele number where known."""
-    rows = [f for f in freqs if f.af is not None]
-    if not rows:
+    mafs: list[float] = []
+    weighted: list[tuple[float, int]] = []
+    for f in freqs:
+        if f.af is None:
+            continue
+        maf = min(f.af, 1.0 - f.af)
+        mafs.append(maf)
+        if f.an:
+            weighted.append((maf, f.an))
+    if not mafs:
         return None, None, []
-    weighted = [(f, f.an) for f in rows if f.an]
-    labels = sorted({f.source for f in rows})
+    labels = sorted({f.source for f in freqs if f.af is not None})
     if weighted:
         total_an = sum(an for _, an in weighted)
-        maf = sum(_maf(f.af) * an for f, an in weighted) / total_an
-        return maf, total_an, labels
-    mafs = [_maf(f.af) for f in rows]
+        return sum(m * an for m, an in weighted) / total_an, total_an, labels
     return sum(mafs) / len(mafs), None, labels
 
 
@@ -95,8 +106,8 @@ def cohort_basis(coverage: dict[str, Any]) -> str:
     IndiGen's 1,029 genomes rather than the 10,797 both together would give,
     and that belongs on screen rather than in a footnote.
     """
-    def describe(keys):
-        out = []
+    def describe(keys: list[str]) -> list[str]:
+        out: list[str] = []
         for key in keys:
             cohort = COHORTS.get(key)
             out.append(f"{cohort['name']} ({cohort['n_genomes']:,} genomes)"
@@ -149,7 +160,7 @@ def assess(
     # fall back to pooling continental groups, which over-weights whichever
     # continents a panel happens to have sequenced most deeply.
     glob = _pick(frequencies, lambda f: f.population == "ALL")
-    global_basis = "cohort-wide (1000G ALL)"
+    global_basis: str | None = "cohort-wide (1000G ALL)"
     if not glob:
         glob = _pick(frequencies, lambda f: f.scope == "global")
         global_basis = "pooled continental groups (no cohort-wide row available)"
@@ -221,7 +232,7 @@ def assess(
             "detail": f"absent from {len(absent_in)} India-sampled resource(s)",
             "weight": -45,
         })
-        score = 30 if coverage.get("india_sources_failed") else 20
+        score: float = 30 if coverage.get("india_sources_failed") else 20
         return _result("ABSENT_FROM_INDIAN_PANELS", score, signals, evidence,
                        india_maf, eur_maf, proxy_maf, global_maf,
                        india_an, eur_an, proxy_an, india_sources, proxy_sources,
@@ -355,10 +366,16 @@ def assess(
                    query=query, query_type=query_type)
 
 
-def _result(label, score, signals, evidence, india_maf, eur_maf, proxy_maf,
-            global_maf, india_an, eur_an, proxy_an, india_sources, proxy_sources,
-            *, log2fc=None, proxy_error=None, allele_direction_ambiguous=False,
-            global_basis=None, coverage=None, query="", query_type="") -> dict[str, Any]:
+def _result(label: str, score: float | None, signals: list[dict[str, Any]],
+            evidence: list[str], india_maf: float | None, eur_maf: float | None,
+            proxy_maf: float | None, global_maf: float | None,
+            india_an: int | None, eur_an: int | None, proxy_an: int | None,
+            india_sources: list[str], proxy_sources: list[str],
+            *, log2fc: float | None = None, proxy_error: float | None = None,
+            allele_direction_ambiguous: bool = False,
+            global_basis: str | None = None,
+            coverage: dict[str, Any] | None = None,
+            query: str = "", query_type: str = "") -> dict[str, Any]:
     return {
         "query": query,
         "query_type": query_type,

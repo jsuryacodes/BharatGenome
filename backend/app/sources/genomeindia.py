@@ -20,12 +20,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.config import (COHORTS, GIDB_MAX_GENES, GIDB_MAX_LOCATIONS,
-                        GIDB_MAX_REGION_BP, GIDB_QUERY_URL, HEALTH_TIMEOUT)
+from app.config import (
+    COHORTS,
+    GIDB_MAX_REGION_BP,
+    GIDB_QUERY_URL,
+    HEALTH_TIMEOUT,
+)
 from app.core import breaker, cache
 from app.core.http import json_body, looks_like_server_crash, request
-from app.sources.base import (Frequency, SourceResult, absent, not_applicable,
-                              unavailable)
+from app.sources.base import Frequency, SourceResult, not_applicable, unavailable
 
 SOURCE = "GenomeIndia (GI-DB)"
 _COHORT = COHORTS["genomeindia"]
@@ -35,7 +38,7 @@ _HEADERS = {"Content-Type": "application/json", "Referer": "https://gidb.igib.re
 _BREAKER = "gidb"
 
 
-def _post(body: dict, *, timeout: int | None = None,
+def _post(body: dict[str, Any], *, timeout: int | None = None,
           tries: int = 2) -> tuple[Any | None, str | None]:
     """Returns (payload, error_reason). Exactly one is non-None.
 
@@ -75,9 +78,9 @@ def _post(body: dict, *, timeout: int | None = None,
     return payload, None
 
 
-def _normalise(v: dict) -> dict:
+def _normalise(v: dict[str, Any]) -> dict[str, Any]:
     """GI-DB's documented variant record -> our field names."""
-    def num(x):
+    def num(x: Any) -> float | None:
         try:
             return float(x)
         except (TypeError, ValueError):
@@ -108,7 +111,7 @@ def _normalise(v: dict) -> dict:
     }
 
 
-def _frequencies(variants: list[dict]) -> list[Frequency]:
+def _frequencies(variants: list[dict[str, Any]]) -> list[Frequency]:
     return [
         Frequency(
             source="GenomeIndia",
@@ -143,8 +146,8 @@ def by_location(region: str) -> SourceResult:
     payload = cache.get(key)
     if payload is None:
         payload, err = _post({"type": "location", "locations": region})
-        if err:
-            return unavailable(SOURCE, err)
+        if err or payload is None:
+            return unavailable(SOURCE, err or "GI-DB returned no payload")
         cache.put(key, payload)
 
     block = (payload.get("results") or {}).get(region) or {}
@@ -168,8 +171,8 @@ def by_gene(symbol: str) -> SourceResult:
     payload = cache.get(key)
     if payload is None:
         payload, err = _post({"type": "gene", "genes": symbol.upper()})
-        if err:
-            return unavailable(SOURCE, err)
+        if err or payload is None:
+            return unavailable(SOURCE, err or "GI-DB returned no payload")
         cache.put(key, payload)
 
     block = (payload.get("results") or {}).get(symbol.upper()) or {}

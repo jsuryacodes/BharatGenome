@@ -6,12 +6,13 @@ import hashlib
 import json
 import re
 import time
+from pathlib import Path
 from typing import Any
 
 from app.config import CACHE_DIR, CACHE_TTL_SECONDS, USE_CACHE
 
 
-def _path(key: str):
+def _path(key: str) -> Path:
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", key)[:90]
     digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:10]
     return CACHE_DIR / f"{safe}__{digest}.json"

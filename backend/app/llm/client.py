@@ -27,10 +27,10 @@ from __future__ import annotations
 from typing import Any
 
 from app.config import LLM_ENABLED, LLM_PROVIDER
-from app.llm.providers import PROVIDERS, LLMResult, build_prompt
+from app.llm.providers import PROVIDERS, LLMProvider, LLMResult, build_prompt
 
 
-def _provider():
+def _provider() -> LLMProvider | None:
     return PROVIDERS.get(LLM_PROVIDER)
 
 

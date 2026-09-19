@@ -18,15 +18,16 @@ from __future__ import annotations
 
 import threading
 import time
+from typing import Any
 
 FAILURE_THRESHOLD = 3
 COOLDOWN_SECONDS = 120
 
-_state: dict[str, dict] = {}
+_state: dict[str, dict[str, Any]] = {}
 _lock = threading.Lock()
 
 
-def _entry(name: str) -> dict:
+def _entry(name: str) -> dict[str, Any]:
     return _state.setdefault(name, {"failures": 0, "opened_at": 0.0, "last_reason": None})
 
 

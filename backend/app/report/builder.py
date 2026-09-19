@@ -57,17 +57,17 @@ def _sources_table(result: dict[str, Any]) -> list[dict[str, Any]]:
     }
     rows = []
     for name, src in (result.get("sources") or {}).items():
-        cohort = COHORTS.get(key_to_cohort.get(name, ""), {})
+        cohort = COHORTS.get(key_to_cohort.get(name, ""))
         rows.append({
             "key": name,
             "source": src.get("source"),
             "status": src.get("status"),
             "is_evidence": src.get("status") in ("ok", "absent"),
             "reason": src.get("reason"),
-            "cohort_size": cohort.get("n_genomes"),
-            "sampled_in_india": cohort.get("sampled_in_india", False),
-            "assembly": cohort.get("assembly"),
-            "caveat": src.get("caveat") or cohort.get("description"),
+            "cohort_size": cohort["n_genomes"] if cohort else None,
+            "sampled_in_india": cohort["sampled_in_india"] if cohort else False,
+            "assembly": cohort["assembly"] if cohort else None,
+            "caveat": src.get("caveat") or (cohort["description"] if cohort else None),
         })
     return sorted(rows, key=lambda r: (not r["sampled_in_india"], r["key"]))
 

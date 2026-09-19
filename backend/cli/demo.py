@@ -93,7 +93,8 @@ def _proxy_errors() -> list[tuple[str, float, str | None]]:
         result_file = BASE_DIR / "results" / (r.get("file") or "")
         if result_file.exists():
             try:
-                gene = json.loads(result_file.read_text(encoding="utf-8")).get("gene_symbol")
+                saved = json.loads(result_file.read_text(encoding="utf-8"))
+                gene = saved.get("gene_symbol")
             except Exception:
                 pass
         out.append((r["query"], err, gene))
@@ -135,12 +136,13 @@ def three(result: dict) -> None:
         for query, err, gene in sorted(rows, key=lambda r: r[1]):
             print(f"     {query:<11}{('(' + gene + ')') if gene else '':<12}"
                   f"proxy error {err * 100:>3.0f}%")
+        best_pct, worst_pct = f"{best * 100:.0f}%", f"{worst * 100:.0f}%"
         print(f"""
   The proxy is usually fine. That is exactly why it gets trusted by
   default - and then it fails silently on the one variant where it
   matters, with nothing in the output to flag which case you are in.
 
-  You cannot tell the {best * 100:.0f}% case from the {worst * 100:.0f}% case without checking.
+  You cannot tell the {best_pct} case from the {worst_pct} case without checking.
   Checking is what this automates.
 """)
     else:
@@ -173,7 +175,7 @@ def four() -> None:
     cov = coverage_mod.summarise(broken)
     res = transferability.assess([eur], cov, query="rs1799853", query_type="rsid")
 
-    print(f"     both Indian sources forced to fail, global data still present\n")
+    print("     both Indian sources forced to fail, global data still present\n")
     print(f"     coverage : {cov['verdict']}")
     print(f"     label    : {res['label']}")
     print(f"     score    : {res['score']}")

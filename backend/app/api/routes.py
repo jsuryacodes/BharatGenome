@@ -115,7 +115,7 @@ def region(
     return genomeindia.by_location(q).as_dict()
 
 
-@router.get("/report", tags=["report"])
+@router.get("/report", tags=["report"], response_model=None)
 def report(
     q: str = Query(..., min_length=2, max_length=200,
                    description="the same inputs /lookup accepts"),
@@ -123,7 +123,7 @@ def report(
     narrative: bool = Query(True, description="generate the LLM-written sections"),
     literature: bool = Query(True),
     max_papers: int = Query(8, ge=1, le=25),
-):
+) -> dict[str, Any] | PlainTextResponse:
     """A full research report: comparison, literature survey, methods, limits.
 
     `format=markdown` returns the document itself; `format=json` returns the

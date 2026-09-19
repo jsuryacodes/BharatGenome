@@ -283,9 +283,9 @@ def test_breaker_ignores_a_valid_rejection(monkeypatch):
 
 
 def test_breaker_recovers_after_cooldown(monkeypatch):
-    from app.core import breaker
-
     import time as _time
+
+    from app.core import breaker
     _real_now = _time.time()
 
     breaker.reset("gidb")

@@ -76,7 +76,8 @@ def main() -> int:
         json.dumps(index, indent=2, default=str), encoding="utf-8")
 
     print(f"\n{'=' * 78}\n  SUMMARY\n{'=' * 78}")
-    print(f"  {'query':<12}{'label':<28}{'India':>9}{'Europe':>9}{'fold':>8}{'proxy err':>11}")
+    print(f"  {'query':<12}{'label':<28}{'India':>9}{'Europe':>9}"
+          f"{'fold':>8}{'proxy err':>11}")
     for r in index:
         def f(x, nd=4):
             return f"{x:.{nd}f}" if isinstance(x, (int, float)) else "       -"

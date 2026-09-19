@@ -9,10 +9,11 @@ Docs: http://127.0.0.1:8000/docs
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.api.routes import router
 from app.config import SAFETY_NOTE
@@ -78,7 +79,7 @@ _INDEX = {
 
 
 @app.get("/", include_in_schema=False)
-def ui():
+def ui() -> Response:
     """The search UI. Falls back to the JSON index if the page is missing, so a
     deleted static file degrades into a working API rather than a 500."""
     page = STATIC_DIR / "index.html"
@@ -88,6 +89,6 @@ def ui():
 
 
 @app.get("/api", tags=["meta"])
-def api_index() -> dict:
+def api_index() -> dict[str, Any]:
     """Machine-readable index of the API."""
     return _INDEX

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import TypedDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -108,7 +109,15 @@ GIDB_MAX_LOCATIONS = 20
 GIDB_MAX_REGION_BP = 100_000
 
 # --- cohort metadata (used in the write-up and in evidence strings) ----------
-COHORTS = {
+class Cohort(TypedDict):
+    name: str
+    n_genomes: int
+    sampled_in_india: bool
+    description: str
+    assembly: str
+
+
+COHORTS: dict[str, Cohort] = {
     "genomeindia": {
         "name": "GenomeIndia (GI-DB)",
         "n_genomes": 9768,

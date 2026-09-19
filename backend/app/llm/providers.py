@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from app.config import (
     GEMINI_API_KEY,
@@ -152,7 +152,9 @@ class AnthropicProvider:
                 system=[{"type": "text", "text": SYSTEM_PROMPT,
                          "cache_control": {"type": "ephemeral"}}],
                 thinking={"type": "adaptive"},
-                output_config={"effort": LLM_EFFORT},
+                # TS_LLM_EFFORT is free text from the environment; an invalid
+                # level is rejected by the API and reported below.
+                output_config={"effort": LLM_EFFORT},  # type: ignore[arg-type]
                 messages=[{"role": "user", "content": prompt}],
             ) as stream:
                 message = stream.get_final_message()
@@ -390,5 +392,15 @@ class TxGemmaProvider:
         )
 
 
-PROVIDERS = {p.name: p for p in (AnthropicProvider(), GeminiProvider(),
-                                 TxGemmaProvider())}
+class LLMProvider(Protocol):
+    name: str
+
+    def availability(self) -> dict[str, Any]: ...
+
+    def complete(self, prompt: str, *,
+                 max_tokens: int | None = None) -> LLMResult: ...
+
+
+PROVIDERS: dict[str, LLMProvider] = {
+    p.name: p for p in (AnthropicProvider(), GeminiProvider(), TxGemmaProvider())
+}

@@ -99,16 +99,17 @@ def comparison_summary(result: dict[str, Any]) -> LLMResult:
     }
     scan = result.get("gene_scan")
     if scan:
-        payload["gene_scan"] = {
+        gene_scan: dict[str, Any] = {
             k: scan.get(k) for k in
             ("gene", "n_variants_in_catalogue", "n_with_india_frequency",
              "n_comparable_to_european", "n_india_enriched", "thresholds", "caveat")
         }
-        payload["gene_scan"]["top_divergent"] = (scan.get("top_divergent") or [])[:10]
-        payload["gene_scan"]["india_enriched"] = (scan.get("india_enriched") or [])[:10]
-        payload["gene_scan"]["protein_altering_divergent"] = (
+        gene_scan["top_divergent"] = (scan.get("top_divergent") or [])[:10]
+        gene_scan["india_enriched"] = (scan.get("india_enriched") or [])[:10]
+        gene_scan["protein_altering_divergent"] = (
             scan.get("protein_altering_divergent") or []
         )[:10]
+        payload["gene_scan"] = gene_scan
 
     return client.complete(
         "Compare what each database says about this query, for the Comparison "

@@ -22,10 +22,10 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable
 from typing import Any
 
-from app.config import (COHORTS, HEALTH_TIMEOUT, INDIGEN_QUERY_URL,
-                        VCF_FILE_PATH)
+from app.config import COHORTS, HEALTH_TIMEOUT, INDIGEN_QUERY_URL, VCF_FILE_PATH
 from app.core import cache
 from app.core.http import json_body, looks_like_server_crash, request
 from app.sources.base import Frequency, SourceResult, absent, unavailable
@@ -50,11 +50,11 @@ def _parse_info(info: str) -> dict[str, str]:
     return out
 
 
-def _cohort_frequency(rec: dict) -> tuple[float | None, int | None, int | None]:
+def _cohort_frequency(rec: dict[str, Any]) -> tuple[float | None, int | None, int | None]:
     """(af, ac, an) for the IndiGen cohort itself, from the raw VCF INFO."""
     info = _parse_info(str(rec.get("Info", "")))
 
-    def num(key, cast):
+    def num(key: str, cast: Callable[[str], Any]) -> Any:
         raw = info.get(key)
         if raw in (None, "", "."):
             return None
@@ -69,7 +69,7 @@ def _cohort_frequency(rec: dict) -> tuple[float | None, int | None, int | None]:
     return af, ac, an
 
 
-def _to_frequency(rec: dict) -> Frequency | None:
+def _to_frequency(rec: dict[str, Any]) -> Frequency | None:
     af, ac, an = _cohort_frequency(rec)
     if af is None:
         return None
@@ -86,7 +86,7 @@ def _to_frequency(rec: dict) -> Frequency | None:
     )
 
 
-def _annot_af(rec: dict, *keys) -> float | None:
+def _annot_af(rec: dict[str, Any], *keys: str) -> float | None:
     """A frequency carried in the IndiGen record's own ANNOVAR annotation.
 
     These are 1000G / gnomAD / ExAC values, not IndiGen cohort values. They are
@@ -96,7 +96,7 @@ def _annot_af(rec: dict, *keys) -> float | None:
     """
     for k in keys:
         raw = rec.get(k)
-        if raw in (None, "", ".", "NA"):
+        if raw is None or raw in ("", ".", "NA"):
             continue
         try:
             return float(raw)
@@ -105,7 +105,7 @@ def _annot_af(rec: dict, *keys) -> float | None:
     return None
 
 
-def _clean(value):
+def _clean(value: Any) -> Any:
     """ANNOVAR writes '.' for 'no value'. Left as-is it reads as real content
     in a report column, so it is normalised to None at the boundary."""
     if value in (None, "", ".", "NA", "unknown"):
@@ -113,7 +113,7 @@ def _clean(value):
     return value
 
 
-def _summarise(rec: dict) -> dict[str, Any]:
+def _summarise(rec: dict[str, Any]) -> dict[str, Any]:
     af, ac, an = _cohort_frequency(rec)
     return {
         "af_european_annotated": _annot_af(
@@ -186,7 +186,7 @@ def query(term: str, max_records: int = 5000) -> SourceResult:
 def _build_index(path: str) -> tuple[dict[str, int], int]:
     idx: dict[str, int] = {}
     lines = 0
-    with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+    with open(path, encoding="utf-8", errors="ignore") as fh:
         while True:
             off = fh.tell()
             line = fh.readline()
@@ -214,7 +214,8 @@ def local_vcf(rsid: str, path: str | None = None) -> SourceResult:
     label = "IndiGenomes local VCF"
 
     if not path or not os.path.exists(path):
-        return unavailable(label, f"no local VCF configured (TS_VCF_PATH={path or 'unset'})")
+        return unavailable(
+            label, f"no local VCF configured (TS_VCF_PATH={path or 'unset'})")
 
     if _vcf_index is None:
         try:
@@ -239,7 +240,7 @@ def local_vcf(rsid: str, path: str | None = None) -> SourceResult:
     if off is None:
         return absent(label, f"{rsid} not in {os.path.basename(path)}")
 
-    with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+    with open(path, encoding="utf-8", errors="ignore") as fh:
         fh.seek(off)
         parts = fh.readline().rstrip("\n").split("\t")
 

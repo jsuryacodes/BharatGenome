@@ -60,12 +60,14 @@ def print_result(res: dict) -> None:
 
     a = res["assessment"]
     print(f"\n{SUB}\n  REPRESENTATION / TRANSFERABILITY\n{SUB}")
-    print(f"  {a['label']}  (score {a['score'] if a['score'] is not None else 'n/a'}/100)")
+    score_text = a["score"] if a["score"] is not None else "n/a"
+    print(f"  {a['label']}  (score {score_text}/100)")
     print(f"  {a['label_text']}")
     fc = a["frequencies_compared"]
     print()
     print(f"  {'India-sampled MAF':<28} {_fmt(fc['india_sampled_maf'])}"
-          + (f"   (AN {fc['india_allele_number']:,})" if fc.get("india_allele_number") else ""))
+          + (f"   (AN {fc['india_allele_number']:,})"
+             if fc.get("india_allele_number") else ""))
     print(f"  {'European-ancestry MAF':<28} {_fmt(fc['european_ancestry_maf'])}")
     print(f"  {'Diaspora S-Asian proxy MAF':<28} {_fmt(fc['diaspora_proxy_maf'])}")
     print(f"  {'Global panel MAF':<28} {_fmt(fc['global_maf'])}")
@@ -88,7 +90,8 @@ def print_result(res: dict) -> None:
     if gs and gs.get("top_divergent"):
         print(f"\n{SUB}\n  MOST DIVERGENT VARIANTS IN {gs.get('gene')}"
               f"  ({gs['n_india_enriched']} India-enriched)\n{SUB}")
-        header = f"  {'variant':<16}{'rsID':<14}{'India':>8}{'Europe':>9}{'fold':>8}  consequence"
+        header = (f"  {'variant':<16}{'rsID':<14}{'India':>8}{'Europe':>9}"
+                  f"{'fold':>8}  consequence")
         print(header)
         for v in gs["top_divergent"][:12]:
             pos = f"{v['chrom']}:{v['pos']}"

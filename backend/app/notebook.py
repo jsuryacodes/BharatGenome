@@ -50,7 +50,7 @@ def lookup(query: str, *, literature: bool = True) -> dict[str, Any]:
     return service.lookup(query, literature=literature)
 
 
-def frequencies(query: str):
+def frequencies(query: str) -> Any:
     """Normalised frequency rows as a DataFrame, sorted India-first."""
     import pandas as pd
 
@@ -68,7 +68,7 @@ def frequencies(query: str):
               .reset_index(drop=True))
 
 
-def gene_table(query: str, top_n: int = 15):
+def gene_table(query: str, top_n: int = 15) -> Any:
     """The per-variant gene scan as a DataFrame. Empty for an rsID query."""
     import pandas as pd
 
@@ -106,10 +106,13 @@ def report(query: str, *, literature: bool = True,
     print(f"  {a['label_text']}")
 
     fc = a["frequencies_compared"]
-    bars = [("India-sampled", fc.get("india_sampled_maf"), fc.get("india_allele_number")),
-            ("Diaspora proxy", fc.get("diaspora_proxy_maf"), fc.get("proxy_allele_number")),
-            ("European ancestry", fc.get("european_ancestry_maf"), fc.get("european_allele_number")),
-            ("Global panel", fc.get("global_maf"), None)]
+    bars = [
+        ("India-sampled", fc.get("india_sampled_maf"), fc.get("india_allele_number")),
+        ("Diaspora proxy", fc.get("diaspora_proxy_maf"), fc.get("proxy_allele_number")),
+        ("European ancestry", fc.get("european_ancestry_maf"),
+         fc.get("european_allele_number")),
+        ("Global panel", fc.get("global_maf"), None),
+    ]
     if any(isinstance(v, float) for _, v, _ in bars):
         print(f"\n{line}\n  ALLELE FREQUENCY (MAF)\n{line}")
         for label, value, an in bars:
@@ -154,7 +157,7 @@ def report(query: str, *, literature: bool = True,
             note = v.get("consequence") or v.get("region") or ""
             print(f"  {locus[:19]:<20}{str(v.get('rsid') or '-'):<14}"
                   f"{v['maf_india']:>8.4f}{eur:>9}{flag}{note[:22]}")
-        print(f"\n  * common in India, near-absent in European-ancestry data")
+        print("\n  * common in India, near-absent in European-ancestry data")
 
     lit = res.get("literature")
     if lit and lit.get("papers"):
@@ -182,30 +185,41 @@ def _html(res: dict[str, Any]) -> str:
 
     head = escape(res["query"])
     if res.get("gene_symbol") and res["gene_symbol"] != res["query"]:
-        head += f" <span style='color:#6b7280;font-weight:400'>· {escape(res['gene_symbol'])}</span>"
+        head += (" <span style='color:#6b7280;font-weight:400'>· "
+                 f"{escape(res['gene_symbol'])}</span>")
 
+    score = (f"<span style='float:right'>{a['score']}/100</span>"
+             if a["score"] is not None else "")
     out = [f"""
     <div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:780px">
-      <div style="border:1px solid #e3e1dc;border-radius:10px;padding:16px;margin-bottom:12px">
+      <div style="border:1px solid #e3e1dc;border-radius:10px;padding:16px;
+        margin-bottom:12px">
         <div style="font-size:19px;font-weight:600;color:{colour}">
           {escape(a['label'].replace('_', ' '))}
-          {f"<span style='float:right'>{a['score']}/100</span>" if a['score'] is not None else ""}
+          {score}
         </div>
-        <div style="color:#6b7280;font-size:13.5px;margin-top:3px">{escape(a['label_text'])}</div>
-        <div style="color:#6b7280;font-size:13px;margin-top:6px">{res['query_type']}: <b>{head}</b></div>
+        <div style="color:#6b7280;font-size:13.5px;margin-top:3px">
+          {escape(a['label_text'])}</div>
+        <div style="color:#6b7280;font-size:13px;margin-top:6px">
+          {res['query_type']}: <b>{head}</b></div>
       </div>"""]
 
-    bars = [("India-sampled", "GenomeIndia / IndiGen", fc.get("india_sampled_maf"), "#1a7f5a"),
-            ("Diaspora proxy", "1000G / gnomAD SAS", fc.get("diaspora_proxy_maf"), "#c98a2b"),
-            ("European ancestry", "EUR / NFE", fc.get("european_ancestry_maf"), "#7b8794"),
-            ("Global panel", "", fc.get("global_maf"), "#b9bec6")]
+    bars = [
+        ("India-sampled", "GenomeIndia / IndiGen", fc.get("india_sampled_maf"),
+         "#1a7f5a"),
+        ("Diaspora proxy", "1000G / gnomAD SAS", fc.get("diaspora_proxy_maf"),
+         "#c98a2b"),
+        ("European ancestry", "EUR / NFE", fc.get("european_ancestry_maf"), "#7b8794"),
+        ("Global panel", "", fc.get("global_maf"), "#b9bec6"),
+    ]
     bars = [b for b in bars if isinstance(b[2], float)]
     if bars:
         top = max(b[2] for b in bars)
         out.append("<div style='border:1px solid #e3e1dc;border-radius:10px;"
                    "padding:16px;margin-bottom:12px'>"
                    "<div style='font-size:11px;letter-spacing:.08em;color:#6b7280;"
-                   "text-transform:uppercase;margin-bottom:12px'>Allele frequency (MAF)</div>")
+                   "text-transform:uppercase;margin-bottom:12px'>"
+                   "Allele frequency (MAF)</div>")
         for label, sub, value, col in bars:
             pct = value / top * 100
             out.append(f"""
@@ -213,15 +227,18 @@ def _html(res: dict[str, Any]) -> str:
                 <div style="width:150px;font-size:13px">{escape(label)}
                   <div style="color:#6b7280;font-size:11px">{escape(sub)}</div></div>
                 <div style="flex:1;background:#f0efec;border-radius:4px;height:20px">
-                  <div style="width:{pct:.1f}%;background:{col};height:100%;border-radius:4px"></div></div>
-                <div style="width:74px;text-align:right;font-family:ui-monospace,Consolas,monospace;
+                  <div style="width:{pct:.1f}%;background:{col};height:100%;
+                    border-radius:4px"></div></div>
+                <div style="width:74px;text-align:right;
+                  font-family:ui-monospace,Consolas,monospace;
                   font-size:13px">{value:.4f}</div>
               </div>""")
         err = a.get("diaspora_proxy_relative_error")
         if err is not None:
             strong = err >= 0.5
             out.append(f"""
-              <div style="margin-top:12px;padding:11px 13px;border-radius:8px;font-size:13.5px;
+              <div style="margin-top:12px;padding:11px 13px;border-radius:8px;
+                font-size:13.5px;
                 background:{'#fdecea' if strong else '#fdf6e8'};
                 border:1px solid {'#f3c9c5' if strong else '#f0dcb4'};
                 color:{'#8c211a' if strong else '#6b4e12'}">
@@ -234,9 +251,10 @@ def _html(res: dict[str, Any]) -> str:
     for name, src in res["sources"].items():
         col = {"ok": "#1a7f5a", "absent": "#c98a2b",
                "unavailable": "#b3261e", "n/a": "#b9bec6"}.get(src["status"], "#999")
+        border = "#f3c9c5" if src["status"] == "unavailable" else "#e3e1dc"
         chips.append(
             f"<span style='display:inline-block;padding:5px 10px;margin:0 6px 6px 0;"
-            f"border:1px solid {'#f3c9c5' if src['status'] == 'unavailable' else '#e3e1dc'};"
+            f"border:1px solid {border};"
             f"border-radius:7px;font-size:12.5px'>"
             f"<span style='color:{col}'>●</span> {escape(name)} "
             f"<span style='color:#6b7280'>{escape(src['status'])}</span></span>")
@@ -245,7 +263,8 @@ def _html(res: dict[str, Any]) -> str:
                "<div style='font-size:11px;letter-spacing:.08em;color:#6b7280;"
                "text-transform:uppercase;margin-bottom:10px'>Sources queried</div>"
                + "".join(chips) +
-               f"<div style='font-size:13px;color:#6b7280;margin-top:8px'>{escape(cov['verdict'])}")
+               "<div style='font-size:13px;color:#6b7280;margin-top:8px'>"
+               f"{escape(cov['verdict'])}")
     if cov["sources_failed"]:
         out.append(f"<br><b style='color:#b3261e'>Not evidence:</b> "
                    f"{escape(', '.join(cov['sources_failed']))} could not be queried, "
@@ -267,7 +286,7 @@ def _html(res: dict[str, Any]) -> str:
 
 # --- the widget --------------------------------------------------------------
 
-def explore(default: str = "CYP2C9", *, literature: bool = True):
+def explore(default: str = "CYP2C9", *, literature: bool = True) -> None:
     """A search box and button. Type a gene or rsID, press Enter or click.
 
     Falls back to a plain input() prompt when ipywidgets is unavailable.
@@ -301,7 +320,7 @@ def explore(default: str = "CYP2C9", *, literature: bool = True):
         chip.style.font_size = "11px"
         chips.append(chip)
 
-    def run(query: str):
+    def run(query: str) -> None:
         with output:
             clear_output(wait=True)
             print(f"querying {query} …")
@@ -318,7 +337,8 @@ def explore(default: str = "CYP2C9", *, literature: bool = True):
             if scan and scan.get("top_divergent"):
                 import pandas as pd
                 print(f"\n{scan['n_variants_in_catalogue']:,} variants catalogued · "
-                      f"{scan['n_india_enriched']} common in India, near-absent in Europe")
+                      f"{scan['n_india_enriched']} common in India, "
+                      "near-absent in Europe")
                 display(pd.DataFrame(scan["top_divergent"][:12])[
                     ["chrom", "pos", "rsid", "maf_india", "maf_european_annotated",
                      "fold_change_vs_european", "consequence", "india_enriched"]])
@@ -346,7 +366,7 @@ def explore(default: str = "CYP2C9", *, literature: bool = True):
     box.observe(lambda change: run(change["new"]) if change["new"] else None,
                 names="value")
 
-    def chip_click(chip):
+    def chip_click(chip: Any) -> None:
         box.value = chip.description
         run(chip.description)
 

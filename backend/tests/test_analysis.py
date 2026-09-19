@@ -7,12 +7,9 @@ anything -- it silently prints a false claim about Indian populations.
 
 from __future__ import annotations
 
-import pytest
-
 from app.analysis import coverage as coverage_mod
 from app.analysis import gene_scan, transferability
-from app.sources.base import (Frequency, absent, not_applicable, ok,
-                              unavailable)
+from app.sources.base import Frequency, absent, not_applicable, ok, unavailable
 
 
 def freq(pop, af, *, scope="global", india=False, source="test", an=None):

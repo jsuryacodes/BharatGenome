@@ -72,7 +72,7 @@ _WANTED_SECTIONS = ("methods", "materials", "results", "discussion",
                     "study population", "cohort")
 
 
-def _params(extra: dict) -> dict:
+def _params(extra: dict[str, Any]) -> dict[str, Any]:
     p = {"tool": NCBI_TOOL, **extra}
     p.setdefault("db", "pubmed")
     if NCBI_EMAIL:
@@ -89,7 +89,7 @@ _TIER_PAUSE = 0.12 if NCBI_API_KEY else 0.35
 
 def _esearch(term: str, retmax: int, db: str = "pubmed") -> list[str]:
     key = f"{db}_search_{term}_{retmax}"
-    cached = cache.get(key)
+    cached: list[str] | None = cache.get(key)
     if cached is not None:
         return cached
     r = request("GET", f"{EUTILS_BASE}/esearch.fcgi",
@@ -98,14 +98,14 @@ def _esearch(term: str, retmax: int, db: str = "pubmed") -> list[str]:
     if r is None:
         return []
     try:
-        ids = r.json().get("esearchresult", {}).get("idlist", [])
+        ids: list[str] = r.json().get("esearchresult", {}).get("idlist", [])
     except Exception:
         return []
     cache.put(key, ids)
     return ids
 
 
-def _text(el) -> str:
+def _text(el: ET.Element | None) -> str:
     return "".join(el.itertext()).strip() if el is not None else ""
 
 
@@ -113,7 +113,7 @@ def _efetch(pmids: list[str]) -> dict[str, dict[str, Any]]:
     if not pmids:
         return {}
     key = "pubmed_fetch_" + ",".join(sorted(pmids))
-    cached = cache.get(key)
+    cached: dict[str, dict[str, Any]] | None = cache.get(key)
     if cached is not None:
         return cached
 
@@ -135,7 +135,7 @@ def _efetch(pmids: list[str]) -> dict[str, dict[str, Any]]:
         # identifiers as often as the citing one's, which puts a plausible but
         # wrong DOI next to a correct title in the report's reference list.
         pmid_el = art.find("./MedlineCitation/PMID")
-        if pmid_el is None:
+        if pmid_el is None or not pmid_el.text:
             continue
         pmid = pmid_el.text
         title = _text(art.find("./MedlineCitation/Article/ArticleTitle"))
@@ -250,12 +250,12 @@ def fetch_fulltext(pmc_id: str) -> dict[str, Any] | None:
 
     kept: list[dict[str, str]] = []
     budget = PMC_FULLTEXT_CHARS
-    for sec in chosen:
+    for section in chosen:
         if budget <= 0:
             break
-        text = sec["text"][:budget]
+        text = section["text"][:budget]
         budget -= len(text)
-        kept.append({"heading": sec["heading"], "text": text})
+        kept.append({"heading": section["heading"], "text": text})
 
     payload = {
         "pmc_id": pmc_id,

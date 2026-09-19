@@ -74,17 +74,17 @@ class SourceResult:
         }
 
 
-def ok(source: str, **kw) -> SourceResult:
+def ok(source: str, **kw: Any) -> SourceResult:
     return SourceResult(source=source, status="ok", **kw)
 
 
-def absent(source: str, reason: str | None = None, **kw) -> SourceResult:
+def absent(source: str, reason: str | None = None, **kw: Any) -> SourceResult:
     return SourceResult(source=source, status="absent", reason=reason, **kw)
 
 
-def unavailable(source: str, reason: str, **kw) -> SourceResult:
+def unavailable(source: str, reason: str, **kw: Any) -> SourceResult:
     return SourceResult(source=source, status="unavailable", reason=reason, **kw)
 
 
-def not_applicable(source: str, reason: str, **kw) -> SourceResult:
+def not_applicable(source: str, reason: str, **kw: Any) -> SourceResult:
     return SourceResult(source=source, status="n/a", reason=reason, **kw)

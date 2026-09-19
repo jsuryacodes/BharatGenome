@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from app.config import COHORTS, ENSEMBL_BASE, HEALTH_TIMEOUT
 from app.core import cache
 from app.core.http import json_body, request
-from app.sources.base import Frequency, SourceResult, absent, ok, unavailable
+from app.sources.base import Frequency, Scope, SourceResult, absent, ok, unavailable
 
 SOURCE = "1000 Genomes (Ensembl)"
 
@@ -66,7 +64,8 @@ def variant(rsid: str) -> SourceResult:
         if not name.startswith("1000GENOMES"):
             continue
         code = name.split(":")[-1]
-        scope = "india_proxy" if (code in SAS_SUBPOPS or code == "SAS") else "global"
+        scope: Scope = ("india_proxy" if (code in SAS_SUBPOPS or code == "SAS")
+                        else "global")
         freqs.append(
             Frequency(
                 source="1000G",
@@ -144,7 +143,7 @@ def gene_for_rsid(rsid: str) -> str | None:
         for entry in data:
             for tc in entry.get("transcript_consequences", []):
                 if tc.get("gene_symbol"):
-                    return tc["gene_symbol"]
+                    return str(tc["gene_symbol"])
     except Exception:
         pass
     return None

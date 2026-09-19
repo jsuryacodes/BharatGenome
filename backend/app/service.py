@@ -258,9 +258,9 @@ def lookup(query: str, *, literature: bool = True,
     if nq.kind in ("gene", "region"):
         catalogue: list[dict[str, Any]] = []
         for key in ("indigen", "genomeindia"):
-            src = sources.get(key)
-            if src and src.status == "ok":
-                catalogue.extend(src.data.get("variants") or [])
+            found = sources.get(key)
+            if found and found.status == "ok":
+                catalogue.extend(found.data.get("variants") or [])
         out["gene_scan"] = gene_scan_mod.scan(
             catalogue, gene=nq.gene_symbol or nq.canonical)
         out["assessment"]["gene_scan_note"] = (

@@ -212,7 +212,8 @@ def _records_in(chrom: str, start: int, end: int) -> list[dict[str, Any]]:
     index = _load()
     if index is None:
         return []
-    records = index["by_chrom"].get(str(chrom).removeprefix("chr").upper(), [])
+    records: list[dict[str, Any]] = index["by_chrom"].get(
+        str(chrom).removeprefix("chr").upper(), [])
     positions = [r["pos"] for r in records]
     return records[bisect_left(positions, start):bisect_right(positions, end)]
 
