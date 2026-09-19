@@ -35,6 +35,11 @@ export function AlleleFrequencyBar({
     (f): f is AlleleFrequency & { frequency: number } => f.frequency !== null,
   );
   const total = known.reduce((sum, f) => sum + f.frequency, 0);
+  // Widths are true frequencies. Only when a provider's figures overshoot 1
+  // (rounding) are they rescaled; when they fall short — e.g. a source that
+  // reports the alternate allele alone — the remainder is left as empty track
+  // rather than stretching one allele to fill the bar.
+  const scale = total > 1 ? total : 1;
   const unknown = frequencies.filter((f) => f.frequency === null);
 
   return (
@@ -62,12 +67,12 @@ export function AlleleFrequencyBar({
                 key={f.allele}
                 className="flex items-center justify-center overflow-hidden font-mono text-[11px] font-semibold tabular-nums text-white"
                 style={{
-                  width: `${(f.frequency / (total || 1)) * 100}%`,
+                  width: `${(f.frequency / scale) * 100}%`,
                   background: SWATCHES[i % SWATCHES.length],
                 }}
                 title={`${f.allele}: ${pct(f.frequency)}`}
               >
-                {f.frequency / (total || 1) > 0.14 ? f.allele : ""}
+                {f.frequency / scale > 0.14 ? f.allele : ""}
               </div>
             ))}
           </div>

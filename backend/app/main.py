@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
+from app.api.analyze import router as analyze_router
 from app.api.routes import router
 from app.config import SAFETY_NOTE
 
@@ -57,6 +58,8 @@ app.add_middleware(
 )
 
 app.include_router(router, prefix="/api")
+# The web frontend's contract (src/lib/types.ts), translated from the same lookup.
+app.include_router(analyze_router, prefix="/api")
 
 
 _INDEX = {
@@ -65,6 +68,7 @@ _INDEX = {
     "docs": "/docs",
     "endpoints": [
         "/api/lookup?q=rs1799853",
+        "POST /api/analyze {\"query\": \"MTHFR\"}",
         "/api/normalize?q=NM_000769.4:c.430C>T",
         "/api/report?q=rs1799853&format=markdown",
         "/api/frequencies?q=rs1799853",

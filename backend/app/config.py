@@ -20,8 +20,12 @@ except ImportError:  # python-dotenv is optional; env vars still work without it
     pass
 
 # --- storage -----------------------------------------------------------------
-CACHE_DIR = Path(os.getenv("TS_CACHE_DIR", BASE_DIR / "cache"))
-DATA_DIR = Path(os.getenv("TS_DATA_DIR", BASE_DIR / "data"))
+# A serverless deployment (Vercel sets VERCEL=1) can only write under /tmp; the
+# code directory is read-only there, and creating the cache beside the code
+# would crash the function on import.
+_WRITABLE_ROOT = Path("/tmp/bharatgenome") if os.getenv("VERCEL") else BASE_DIR
+CACHE_DIR = Path(os.getenv("TS_CACHE_DIR", _WRITABLE_ROOT / "cache"))
+DATA_DIR = Path(os.getenv("TS_DATA_DIR", _WRITABLE_ROOT / "data"))
 CACHE_TTL_SECONDS = int(os.getenv("TS_CACHE_TTL", 60 * 60 * 24 * 14))  # 14 days
 USE_CACHE = os.getenv("TS_USE_CACHE", "1") != "0"
 
@@ -213,4 +217,7 @@ SAFETY_NOTE = (
 )
 
 for _d in (CACHE_DIR, DATA_DIR):
-    _d.mkdir(parents=True, exist_ok=True)
+    try:
+        _d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass  # no cache is slower, never broken: cache writes already fail soft

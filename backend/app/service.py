@@ -201,7 +201,7 @@ def _gene_sources(nq: normalize_mod.NormalizedQuery) -> dict[str, SourceResult]:
 
 
 def lookup(query: str, *, literature: bool = True,
-           max_papers: int = 8) -> dict[str, Any]:
+           max_papers: int = 8, fulltext: bool = True) -> dict[str, Any]:
     started = time.time()
     nq = normalize_mod.normalize(query)
 
@@ -272,7 +272,7 @@ def lookup(query: str, *, literature: bool = True,
     if literature:
         out["literature"] = pubmed.search(
             nq.canonical, gene=nq.gene_symbol, max_results=max_papers,
-            terms=nq.literature_terms,
+            terms=nq.literature_terms, fulltext=fulltext,
         )
 
     out["elapsed_seconds"] = round(time.time() - started, 2)
